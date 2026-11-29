@@ -1,6 +1,5 @@
 import { FILTER_CATALOG, type FilterGroup } from '../../../shared/filters';
 import { Toggle } from '../Toggle';
-import { toggleFilterId } from '../logic';
 import type { TabProps } from './types';
 
 const GROUPS: { group: FilterGroup; title: string }[] = [
@@ -10,7 +9,7 @@ const GROUPS: { group: FilterGroup; title: string }[] = [
   { group: 'regional', title: 'Regional' },
 ];
 
-export function FilterLists({ settings, busy, save }: TabProps) {
+export function FilterLists({ settings, busy, change }: TabProps) {
   return (
     <section>
       <h2>Filter lists</h2>
@@ -24,7 +23,7 @@ export function FilterLists({ settings, busy, save }: TabProps) {
                 label={f.title}
                 checked={settings.enabledFilterIds.includes(f.id)}
                 disabled={busy}
-                onChange={(on) => void save({ enabledFilterIds: toggleFilterId(settings.enabledFilterIds, f.id, on) })}
+                onChange={(on) => void change({ ns: 'app', type: 'setFilterEnabled', filterId: f.id, enabled: on })}
               />
             ))}
           </div>

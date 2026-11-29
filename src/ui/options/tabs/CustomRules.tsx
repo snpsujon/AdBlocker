@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { syncRules, type RulesSync } from '../logic';
 import type { TabProps } from './types';
 
 const EXAMPLES = [
@@ -9,7 +10,11 @@ const EXAMPLES = [
 ].join('\n');
 
 export function CustomRules({ settings, busy, save, ruleErrors }: TabProps) {
-  const [text, setText] = useState(settings.customRules);
+  const [sync, setSync] = useState<RulesSync>({ text: settings.customRules, base: settings.customRules, external: false });
+  // I2: stored rules can change while this tab is open (element picker, another options tab).
+  useEffect(() => setSync((cur) => syncRules(cur, settings.customRules)), [settings.customRules]);
+  const { text, external } = sync;
+  const setText = (t: string): void => setSync((cur) => ({ ...cur, text: t }));
   const dirty = text !== settings.customRules;
 
   return (
@@ -31,6 +36,18 @@ export function CustomRules({ settings, busy, save, ruleErrors }: TabProps) {
         </button>
         <span className="hint" role="status">{dirty ? 'Unsaved changes' : 'Saved'}</span>
       </div>
+      {external ? (
+        <p className="notice" role="status">
+          Rules were changed elsewhere — reload to see them.{' '}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setSync({ text: settings.customRules, base: settings.customRules, external: false })}
+          >
+            Reload rules
+          </button>
+        </p>
+      ) : null}
       {ruleErrors.length > 0 ? (
         <ul className="rule-errors" role="alert">
           {ruleErrors.map((e) => (

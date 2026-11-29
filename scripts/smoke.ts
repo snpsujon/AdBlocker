@@ -189,6 +189,25 @@ async function probeOptions(context: BrowserContext, extensionId: string, origin
   await page.click('button:has-text("Save")');
   await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent === 'Saved', undefined, { timeout: 15_000 });
   check('options: custom rules cleared again', (await page.inputValue('#rules')) === '');
+
+  // I2: changes made elsewhere (popup pause, picker rule) show up in the open options page.
+  const other = await context.newPage();
+  await other.goto(`chrome-extension://${extensionId}/popup.html`);
+  const sendFromOther = (msg: object) => other.evaluate(`chrome.runtime.sendMessage(${JSON.stringify(msg)})`);
+  await sendFromOther({ ns: 'app', type: 'updateSettings', patch: { customRules: '||sync.example^' } });
+  await sendFromOther({ ns: 'app', type: 'setSiteEnabled', domain: 'paused.example', enabled: false });
+  const synced = await page
+    .waitForFunction(
+      () => (document.querySelector('#rules') as HTMLTextAreaElement | null)?.value === '||sync.example^'
+        && !!document.querySelector('[aria-label="Remove paused.example"]'),
+      undefined,
+      { timeout: 10_000 },
+    )
+    .then(() => true, () => false);
+  check('options: follows rule and allowlist changes made elsewhere', synced);
+  await sendFromOther({ ns: 'app', type: 'setSiteEnabled', domain: 'paused.example', enabled: true });
+  await sendFromOther({ ns: 'app', type: 'updateSettings', patch: { customRules: '' } });
+  await other.close();
   check('options no console errors', errors.length === 0, errors.join(' | ').slice(0, 500));
   await page.close();
 }

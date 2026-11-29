@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { EXTENSION_NAME } from '../../shared/brand';
-import { sendApp, type UpdateResult } from '../../shared/messages';
-import type { Settings } from '../../shared/settings';
+import { sendApp, type AppRequest, type UpdateResult } from '../../shared/messages';
+import { mergeSettings, type Settings } from '../../shared/settings';
 import type { EngineIssue, RuleError } from '../../shared/types';
 import { applyTheme } from '../theme';
 import { TABS, tabFromHash, type TabId } from './logic';
@@ -50,12 +50,24 @@ export function OptionsApp() {
     };
   }, []);
 
-  const save = useCallback<TabProps['save']>(async (patch) => {
+  // I2: follow changes made elsewhere (popup pause, picker rule, another options tab).
+  useEffect(() => {
+    const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
+      if (area !== 'local' || !('settings' in changes)) return;
+      const next = mergeSettings(changes.settings.newValue);
+      setSettings(next);
+      applyTheme(next.theme);
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+  }, []);
+
+  const send = useCallback(async (req: AppRequest): Promise<boolean> => {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     try {
-      const r = await sendApp<UpdateResult>({ ns: 'app', type: 'updateSettings', patch });
+      const r = await sendApp<UpdateResult>(req);
       setSettings(r.settings);
       setIssues(r.issues);
       setRuleErrors(r.ruleErrors);
@@ -72,6 +84,9 @@ export function OptionsApp() {
       setBusy(false);
     }
   }, [settings]);
+
+  const save = useCallback<TabProps['save']>((patch) => send({ ns: 'app', type: 'updateSettings', patch }), [send]);
+  const change = useCallback<TabProps['change']>((req) => send(req), [send]);
 
   function selectTab(id: TabId): void {
     location.hash = id;
@@ -91,7 +106,7 @@ export function OptionsApp() {
     document.getElementById(`tab-${TABS[next].id}`)?.focus();
   }
 
-  const props: TabProps | null = settings ? { settings, busy, save, ruleErrors } : null;
+  const props: TabProps | null = settings ? { settings, busy, save, change, ruleErrors } : null;
 
   return (
     <div className="options">

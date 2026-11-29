@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { normalizeAllowlistInput } from '../logic';
 import type { TabProps } from './types';
 
-export function Allowlist({ settings, busy, save }: TabProps) {
+export function Allowlist({ settings, busy, change }: TabProps) {
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -17,7 +17,7 @@ export function Allowlist({ settings, busy, save }: TabProps) {
       setValue('');
       return;
     }
-    if (await save({ allowlist: [...settings.allowlist, domain] })) setValue('');
+    if (await change({ ns: 'app', type: 'setSiteEnabled', domain, enabled: false })) setValue('');
   }
 
   return (
@@ -60,7 +60,7 @@ export function Allowlist({ settings, busy, save }: TabProps) {
                 className="btn"
                 disabled={busy}
                 aria-label={`Remove ${d}`}
-                onClick={() => void save({ allowlist: settings.allowlist.filter((x) => x !== d) })}
+                onClick={() => void change({ ns: 'app', type: 'setSiteEnabled', domain: d, enabled: true })}
               >
                 Remove
               </button>

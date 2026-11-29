@@ -8,10 +8,26 @@ export function normalizeAllowlistInput(input: string): string | null {
   return getRegistrableDomain(url);
 }
 
-/** Adds or removes `id`; keeps order and never duplicates. */
-export function toggleFilterId(ids: readonly number[], id: number, on: boolean): number[] {
-  const without = ids.filter((x) => x !== id);
-  return on ? (ids.includes(id) ? [...ids] : [...ids, id]) : without;
+export { toggleFilterId } from '../../shared/settings';
+
+export interface RulesSync {
+  /** Textarea contents. */
+  text: string;
+  /** The stored rules the textarea was last in sync with. */
+  base: string;
+  /** Stored rules changed elsewhere while the textarea had unsaved edits. */
+  external: boolean;
+}
+
+/**
+ * I2: reconciles the custom-rules textarea with newly stored rules (picker, another tab).
+ * Untouched text follows the store; edited text is kept and flagged instead of being lost.
+ */
+export function syncRules(cur: RulesSync, stored: string): RulesSync {
+  if (stored === cur.text) return { text: cur.text, base: stored, external: false };
+  if (cur.text === cur.base) return { text: stored, base: stored, external: false };
+  if (stored === cur.base) return cur;
+  return { ...cur, external: true };
 }
 
 export const TABS = [

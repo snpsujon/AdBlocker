@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAllowlistInput, tabFromHash, toggleFilterId } from '../../src/ui/options/logic';
+import { normalizeAllowlistInput, syncRules, tabFromHash, toggleFilterId } from '../../src/ui/options/logic';
 
 describe('normalizeAllowlistInput', () => {
   it('accepts a bare domain', () => expect(normalizeAllowlistInput('example.com')).toBe('example.com'));
@@ -21,4 +21,18 @@ describe('toggleFilterId', () => {
 describe('tabFromHash', () => {
   it('parses known tabs', () => expect(tabFromHash('#lists')).toBe('lists'));
   it('falls back to general', () => expect(tabFromHash('#nope')).toBe('general'));
+});
+
+describe('syncRules (I2: rules changed elsewhere)', () => {
+  const clean = { text: 'a', base: 'a', external: false };
+  it('untouched text follows the stored rules', () =>
+    expect(syncRules(clean, 'a\nb')).toEqual({ text: 'a\nb', base: 'a\nb', external: false }));
+  it('edited text is kept and flagged when the store changes', () =>
+    expect(syncRules({ text: 'a\nmine', base: 'a', external: false }, 'a\npicked')).toEqual({ text: 'a\nmine', base: 'a', external: true }));
+  it('own save (stored equals text) clears the flag and rebases', () =>
+    expect(syncRules({ text: 'x', base: 'a', external: true }, 'x')).toEqual({ text: 'x', base: 'x', external: false }));
+  it('unrelated settings change (same stored rules) keeps edits unflagged', () => {
+    const cur = { text: 'a\nmine', base: 'a', external: false };
+    expect(syncRules(cur, 'a')).toBe(cur);
+  });
 });

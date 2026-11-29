@@ -208,3 +208,49 @@ test('page count cache is invalidated by domain change and by mutations', async 
   await ask('https://b.com/');
   expect(pageCount).toHaveBeenCalledTimes(3);
 });
+
+/** Deps backed by one in-memory settings object, like chrome.storage. */
+function storeDeps(initial: Settings) {
+  let stored = initial;
+  return makeDeps({
+    loadSettings: vi.fn(async () => stored),
+    saveSettings: vi.fn(async (s: Settings) => { stored = s; }),
+    current: () => stored,
+  });
+}
+
+test('setFilterEnabled toggles one list against the current settings', async () => {
+  const deps: any = storeDeps({ ...DEFAULT_SETTINGS, enabledFilterIds: [2, 3] });
+  const router = createRouter(deps);
+  const on: any = await router(app({ type: 'setFilterEnabled', filterId: 18, enabled: true }), {});
+  expect(on.settings.enabledFilterIds).toEqual([2, 3, 18]);
+  const off: any = await router(app({ type: 'setFilterEnabled', filterId: 3, enabled: false }), {});
+  expect(off.settings.enabledFilterIds).toEqual([2, 18]);
+  expect(deps.current().enabledFilterIds).toEqual([2, 18]);
+  expect(deps.apply).toHaveBeenCalledTimes(2);
+});
+
+test('setFilterEnabled rejects unknown list ids without saving', async () => {
+  const deps: any = storeDeps(DEFAULT_SETTINGS);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await expect(createRouter(deps)(app({ type: 'setFilterEnabled', filterId: 12345, enabled: true }), {})).rejects.toThrow(/unknown filter id/);
+  expect(deps.saveSettings).not.toHaveBeenCalled();
+  err.mockRestore();
+});
+
+test('setSiteEnabled rejects a missing domain', async () => {
+  await expect(createRouter(storeDeps(DEFAULT_SETTINGS) as any)(app({ type: 'setSiteEnabled', enabled: false }), {})).rejects.toThrow(/domain/);
+});
+
+test('concurrent delta requests from popup and options never clobber each other', async () => {
+  const deps: any = storeDeps({ ...DEFAULT_SETTINGS, allowlist: ['old.com'], enabledFilterIds: [2] });
+  const router = createRouter(deps);
+  await Promise.all([
+    router(app({ type: 'setSiteEnabled', domain: 'paused.com', enabled: false }), {}), // popup pause
+    router(app({ type: 'setSiteEnabled', domain: 'old.com', enabled: true }), {}), // options: remove entry
+    router(app({ type: 'setSiteEnabled', domain: 'added.com', enabled: false }), {}), // options: add entry
+    router(app({ type: 'setFilterEnabled', filterId: 18, enabled: true }), {}), // options: list toggle
+  ]);
+  expect(deps.current().allowlist).toEqual(['paused.com', 'added.com']);
+  expect(deps.current().enabledFilterIds).toEqual([2, 18]);
+});

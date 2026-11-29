@@ -47,3 +47,9 @@ export function mergeSettings(raw: unknown): Settings {
     showBadgeCount: typeof r.showBadgeCount === 'boolean' ? r.showBadgeCount : DEFAULT_SETTINGS.showBadgeCount,
   };
 }
+
+/** Adds or removes `id`; keeps order and never duplicates. */
+export function toggleFilterId(ids: readonly number[], id: number, on: boolean): number[] {
+  const without = ids.filter((x) => x !== id);
+  return on ? (ids.includes(id) ? [...ids] : [...ids, id]) : without;
+}

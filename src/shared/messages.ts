@@ -21,6 +21,7 @@ export interface UpdateResult {
 export type AppRequest =
   | { ns: 'app'; type: 'getPopupState'; tabId: number; url: string }
   | { ns: 'app'; type: 'setSiteEnabled'; domain: string; enabled: boolean }
+  | { ns: 'app'; type: 'setFilterEnabled'; filterId: number; enabled: boolean }
   | { ns: 'app'; type: 'getSettings' }
   | { ns: 'app'; type: 'updateSettings'; patch: Partial<Omit<Settings, 'version'>> }
   | { ns: 'app'; type: 'openPicker'; tabId: number }

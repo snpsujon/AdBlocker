@@ -1,9 +1,8 @@
 import { DISTRACTION_CATEGORIES } from '../../../shared/filters';
 import { Toggle } from '../Toggle';
-import { toggleFilterId } from '../logic';
 import type { TabProps } from './types';
 
-export function Distractions({ settings, busy, save }: TabProps) {
+export function Distractions({ settings, busy, change }: TabProps) {
   return (
     <section>
       <h2>Distractions</h2>
@@ -16,7 +15,7 @@ export function Distractions({ settings, busy, save }: TabProps) {
             description={c.description}
             checked={settings.enabledFilterIds.includes(c.filterId)}
             disabled={busy}
-            onChange={(on) => void save({ enabledFilterIds: toggleFilterId(settings.enabledFilterIds, c.filterId, on) })}
+            onChange={(on) => void change({ ns: 'app', type: 'setFilterEnabled', filterId: c.filterId, enabled: on })}
           />
         ))}
       </div>

@@ -1,7 +1,8 @@
 import type { AppRequest, PopupState, UpdateResult } from '../shared/messages';
 import { getRegistrableDomain } from '../shared/domain';
 import { validateCustomRules } from '../shared/rules';
-import { mergeSettings, type Settings } from '../shared/settings';
+import { FILTER_CATALOG } from '../shared/filters';
+import { mergeSettings, toggleFilterId, type Settings } from '../shared/settings';
 import { userVisibleIssues, type EngineIssue } from '../shared/types';
 import { createSettingsMutator, type SettingsMutator } from './mutator';
 import { isSiteEnabled, setSiteEnabled } from './allowlist';
@@ -83,7 +84,14 @@ export function createRouter(
         return state;
       }
       case 'setSiteEnabled':
-        return mutate((s) => setSiteEnabled(s, req.domain, req.enabled));
+        if (typeof req.domain !== 'string' || req.domain === '') throw new Error('setSiteEnabled needs a domain');
+        return mutate((s) => setSiteEnabled(s, req.domain, req.enabled === true));
+      case 'setFilterEnabled': {
+        // Delta request: applied to the settings current inside the queue, so a stale page can't clobber them.
+        const { filterId, enabled } = req;
+        if (!FILTER_CATALOG.some((f) => f.id === filterId)) throw new Error(`unknown filter id: ${String(filterId)}`);
+        return mutate((s) => ({ ...s, enabledFilterIds: toggleFilterId(s.enabledFilterIds, filterId, enabled === true) }));
+      }
       case 'updateSettings':
         return mutate((s) => {
           const patch = (req.patch ?? {}) as Record<string, unknown>;

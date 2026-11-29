@@ -50,3 +50,4 @@ h3 { margin: 20px 0 8px; font-size: 13px; text-transform: uppercase; letter-spac
   .tabs { flex-direction: row; overflow-x: auto; }
   .tab { white-space: nowrap; }
 }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 13px; }
