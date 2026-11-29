@@ -10,7 +10,7 @@ export interface RuleError {
   message: string;
 }
 
-const USER_VISIBLE: readonly EngineIssue['kind'][] = ['engine', 'limit', 'dynamicRules', 'staticFilters'];
+const USER_VISIBLE: readonly EngineIssue['kind'][] = ['engine', 'limit', 'dynamicRules', 'staticFilters', 'updates'];
 
 /** Drops list-internal kinds (cspRules/sessionRules): console-only, not actionable for the user. */
 export function userVisibleIssues(issues: EngineIssue[]): EngineIssue[] {

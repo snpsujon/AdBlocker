@@ -1,6 +1,6 @@
 import { TsWebExtension, type Message } from '@adguard/tswebextension/mv3';
 import { bootstrap } from './bootstrap';
-import { EngineController } from './engine';
+import { EngineController, toEngineCustomFilter, type OverlayProvider } from './engine';
 import { StatsTracker, applyBadgeSetting, ensureStatsAlarm, makeIsNonBlockRule } from './stats';
 import { loadSettings, saveSettings } from './storage';
 import { createRouter } from './router';
@@ -18,6 +18,16 @@ TsWebExtension.setLocalScriptRules(localScriptRules);
 const engine = new TsWebExtension('/web-accessible-resources/redirects');
 // C2: rule counts ship in filters/rule-counts.json (local extension file, written by pnpm filters).
 let ruleCounts: Promise<Record<number, number>> | undefined;
+// Smoke-only: a dev build can inject custom filters via the define; production builds have none.
+const devOverlay: OverlayProvider | undefined =
+  typeof __DEV_CUSTOM_FILTERS__ !== 'undefined' && JSON.parse(__DEV_CUSTOM_FILTERS__).length > 0
+    ? async () => ({
+        filters: (JSON.parse(__DEV_CUSTOM_FILTERS__) as { filterId: number; rules: string[] }[]).map((f) =>
+          toEngineCustomFilter(f.filterId, f.rules),
+        ),
+        droppedNetwork: 0,
+      })
+    : undefined;
 const controller = new EngineController(engine, {
   counts: () =>
     (ruleCounts ??= fetch(chrome.runtime.getURL('filters/rule-counts.json')).then(
@@ -28,7 +38,7 @@ const controller = new EngineController(engine, {
     }),
   available: () => chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
   enabledRulesetIds: () => chrome.declarativeNetRequest.getEnabledRulesets(),
-});
+}, devOverlay);
 const handleEngineMessage = engine.getMessageHandler();
 
 // --- Stats ---------------------------------------------------------------

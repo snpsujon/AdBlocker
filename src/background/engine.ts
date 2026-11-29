@@ -4,6 +4,7 @@ import { FilterList } from '@adguard/tsurlfilter';
 import type { Configuration, TsWebExtension } from '@adguard/tswebextension/mv3';
 import type { Settings } from '../shared/settings';
 import type { EngineIssue, RuleError } from '../shared/types';
+import type { Overlay } from './updates';
 import { fitRulesets, limitIssue, staticRuleBudget, type RuleBudgetSource } from './budget';
 
 export type { EngineIssue, RuleError };
@@ -71,12 +72,6 @@ export function toEngineCustomFilter(filterId: number, rules: string[]): EngineC
   return { filterId, content: list.getContent(), conversionData: list.getConversionData(), trusted: false };
 }
 
-function devCustomFilters(): EngineCustomFilter[] {
-  if (typeof __DEV_CUSTOM_FILTERS__ === 'undefined') return [];
-  const parsed = JSON.parse(__DEV_CUSTOM_FILTERS__) as { filterId: number; rules: string[] }[];
-  return parsed.map((f) => toEngineCustomFilter(f.filterId, f.rules));
-}
-
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const listAt = (obj: unknown, section: string, key: string): unknown[] => {
@@ -109,6 +104,15 @@ export function summarizeResult(r: unknown): EngineIssue[] {
   return issues;
 }
 
+export type OverlayProvider = (s: Settings, includeNetwork: boolean) => Promise<Overlay | null>;
+
+const UPDATES_SKIPPED = "Some update rules were skipped (Chrome's rule limit)";
+
+/** True when the raw start/configure result reports a dynamic-rule limit. */
+function hitDynamicLimit(r: unknown): boolean {
+  return listAt(r, 'dynamicRules', 'limitations').length > 0;
+}
+
 export class EngineController {
   private started = false;
   private storageReady = false;
@@ -118,7 +122,9 @@ export class EngineController {
   readonly ready: Promise<void> = new Promise((r) => { this.resolveReady = r; });
 
   /** Without a budget source (tests, non-extension contexts) the requested lists pass unchanged. */
-  constructor(private readonly engine: EngineLike, private readonly budget?: RuleBudgetSource) {}
+  constructor(private readonly engine: EngineLike, private readonly budget?: RuleBudgetSource,
+    private readonly overlay?: OverlayProvider,
+  ) {}
 
   get lastIssues(): EngineIssue[] {
     return this.issues;
@@ -155,22 +161,50 @@ export class EngineController {
     }
   }
 
+  private async loadOverlay(s: Settings, includeNetwork: boolean): Promise<{ overlay: Overlay | null; issues: EngineIssue[] }> {
+    if (!this.overlay) return { overlay: null, issues: [] };
+    try {
+      return { overlay: await this.overlay(s, includeNetwork), issues: [] };
+    } catch (e) {
+      console.error('[engine] could not build the update overlay; applying without it:', e);
+      return { overlay: null, issues: [{ kind: 'updates', message: messageOf(e) }] };
+    }
+  }
+
+  private async applyConfig(config: Configuration): Promise<unknown> {
+    if (!this.started) {
+      if (!this.storageReady) {
+        await this.engine.initStorage();
+        this.storageReady = true;
+      }
+      const result = await this.engine.start(config);
+      this.started = true;
+      return result;
+    }
+    return this.engine.configure(config);
+  }
+
   private async run(requested: Settings): Promise<EngineIssue[]> {
     try {
       const { settings: s, issues: budgetIssues } = await this.fitToBudget(requested);
-      const config = buildEngineConfig(s, toEngineUserrules(s.customRules), devCustomFilters());
-      let result: unknown;
-      if (!this.started) {
-        if (!this.storageReady) {
-          await this.engine.initStorage();
-          this.storageReady = true;
-        }
-        result = await this.engine.start(config);
-        this.started = true;
-      } else {
-        result = await this.engine.configure(config);
+      const userrules = toEngineUserrules(s.customRules);
+      let { overlay, issues: overlayIssues } = await this.loadOverlay(s, true);
+      let result = await this.applyConfig(buildEngineConfig(s, userrules, overlay?.filters ?? []));
+      let skipped = (overlay?.droppedNetwork ?? 0) > 0;
+      // Retry once, without the feed's network rules, when they pushed the dynamic budget over.
+      if (hitDynamicLimit(result) && overlay && overlay.filters.length > 0) {
+        console.error('[engine] dynamic rule limit hit with the update overlay; retrying without feed network rules');
+        const retry = await this.loadOverlay(s, false);
+        overlayIssues = [...overlayIssues, ...retry.issues];
+        overlay = retry.overlay ?? { filters: [], droppedNetwork: 0 };
+        result = await this.applyConfig(buildEngineConfig(s, userrules, overlay.filters));
+        skipped = true;
       }
-      this.issues = [...budgetIssues, ...summarizeResult(result)];
+      const engineIssues = summarizeResult(result);
+      const issues: EngineIssue[] = [...budgetIssues, ...engineIssues];
+      if (skipped) issues.push({ kind: 'updates', message: UPDATES_SKIPPED });
+      issues.push(...overlayIssues, ...(overlay?.issues ?? []));
+      this.issues = issues;
       return this.issues;
     } catch (e) {
       console.error('[engine] apply failed:', e);

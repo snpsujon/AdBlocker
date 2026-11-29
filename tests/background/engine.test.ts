@@ -1,4 +1,4 @@
-import { buildEngineConfig, summarizeResult, toEngineCustomFilter, toEngineUserrules } from '../../src/background/engine';
+import { EngineController, buildEngineConfig, summarizeResult, toEngineCustomFilter, toEngineUserrules } from '../../src/background/engine';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 
 const ur = { content: '', conversionData: {} };
@@ -72,4 +72,80 @@ test('buildEngineConfig passes custom filters through to the engine configuratio
   expect(c.customFilters[0]).toMatchObject({ filterId: 100002, trusted: false });
   expect(c.customFilters[0].content.length).toBeGreaterThan(0);
   expect(buildEngineConfig(DEFAULT_SETTINGS, ur).customFilters).toEqual([]);
+});
+
+describe('EngineController overlay', () => {
+  const SKIPPED = "Some update rules were skipped (Chrome's rule limit)";
+  const fakeEngine = (configureResults: unknown[] = []) => ({
+    initStorage: vi.fn(async () => {}),
+    start: vi.fn(async (_c: unknown) => ({})),
+    configure: vi.fn(async (_c: unknown) => configureResults.shift() ?? {}),
+    stop: vi.fn(),
+    getMessageHandler: vi.fn(),
+    openAssistant: vi.fn(),
+    onAssistantCreateRule: vi.fn(),
+  });
+  const mk = (e: ReturnType<typeof fakeEngine>, overlay: ConstructorParameters<typeof EngineController>[2]) =>
+    new EngineController(e as never, undefined, overlay);
+  const filter = () => toEngineCustomFilter(100001, ['||ads.example^']);
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  test('passes overlay filters to engine.start', async () => {
+    const e = fakeEngine();
+    const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 0 }));
+    await c.apply(DEFAULT_SETTINGS);
+    expect((e.start.mock.calls[0][0] as { customFilters: unknown[] }).customFilters).toHaveLength(1);
+  });
+
+  test('retries without feed network rules on dynamic limit', async () => {
+    const e = fakeEngine([{ dynamicRules: { limitations: [new Error('MAX_NUMBER_OF_DYNAMIC_RULES')] } }, {}]);
+    const provider = vi.fn(async (_s: unknown, includeNetwork: boolean) => ({
+      filters: includeNetwork ? [filter()] : [],
+      droppedNetwork: 0,
+    }));
+    const c = mk(e, provider);
+    await c.apply(DEFAULT_SETTINGS); // start
+    const issues = await c.apply(DEFAULT_SETTINGS); // configure -> limit -> retry
+    expect(provider.mock.calls.map((x) => x[1])).toEqual([true, true, false]);
+    expect(e.configure).toHaveBeenCalledTimes(2);
+    expect((e.configure.mock.calls[1][0] as { customFilters: unknown[] }).customFilters).toHaveLength(0);
+    expect(issues).toContainEqual({ kind: 'updates', message: SKIPPED });
+    expect(issues.some((i) => i.kind === 'limit')).toBe(false);
+  });
+
+  test('does not retry when the overlay contributed no network rules', async () => {
+    const e = fakeEngine([{ dynamicRules: { limitations: [new Error('MAX')] } }]);
+    const provider = vi.fn(async () => ({ filters: [], droppedNetwork: 0 }));
+    const c = mk(e, provider);
+    await c.apply(DEFAULT_SETTINGS);
+    const issues = await c.apply(DEFAULT_SETTINGS);
+    expect(e.configure).toHaveBeenCalledTimes(1);
+    expect(issues.some((i) => i.kind === 'limit')).toBe(true);
+  });
+
+  test('reports a capped overlay without retrying', async () => {
+    const e = fakeEngine();
+    const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 3 }));
+    const issues = await c.apply(DEFAULT_SETTINGS);
+    expect(issues).toContainEqual({ kind: 'updates', message: SKIPPED });
+    expect(e.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('a throwing provider applies without custom filters and reports an updates issue', async () => {
+    const e = fakeEngine();
+    const c = mk(e, async () => { throw new Error('boom'); });
+    const issues = await c.apply(DEFAULT_SETTINGS);
+    expect((e.start.mock.calls[0][0] as { customFilters: unknown[] }).customFilters).toEqual([]);
+    expect(issues.some((i) => i.kind === 'updates')).toBe(true);
+  });
+
+  test('appends overlay issues to the result', async () => {
+    const e = fakeEngine();
+    const c = mk(e, async () => ({ filters: [], droppedNetwork: 0, issues: [{ kind: 'updates', message: 'fetch failed' }] }));
+    expect(await c.apply(DEFAULT_SETTINGS)).toContainEqual({ kind: 'updates', message: 'fetch failed' });
+  });
 });

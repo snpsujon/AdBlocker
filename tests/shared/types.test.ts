@@ -12,3 +12,7 @@ test('userVisibleIssues keeps user-facing kinds and drops list-internal ones', (
   expect(userVisibleIssues(all).map((i) => i.message)).toEqual(['a', 'b', 'c', 'd']);
   expect(userVisibleIssues([])).toEqual([]);
 });
+
+test('userVisibleIssues keeps update issues', () => {
+  expect(userVisibleIssues([{ kind: 'updates', message: 'm' }])).toEqual([{ kind: 'updates', message: 'm' }]);
+});
