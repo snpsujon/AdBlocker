@@ -10,6 +10,19 @@
 6. Run the manual checks below in real Google Chrome, loading `dist/` unpacked in a clean profile.
 7. Upload `release/adblocker-<version>.zip` in the Chrome Web Store dashboard.
 
+## Weekly filter rebuild (`.github/workflows/rebuild-filters.yml`)
+
+Every Monday CI downloads fresh filter lists and runs typecheck, unit tests, `pnpm filters` (which
+fails if the default lists exceed Chrome's 300,000-rule static budget), `pnpm release` and
+`pnpm smoke`. The artifact is named
+`adblocker-<version>-filters-<run>-BUMP-VERSION-BEFORE-UPLOAD`: the zip inside still carries the
+version committed in `package.json`, and the Chrome Web Store rejects an upload whose version is not
+higher than the published one. To ship it:
+
+1. Bump `version` in `package.json` and commit.
+2. Rebuild locally (`pnpm filters && pnpm release && pnpm smoke`), or re-run the workflow on the
+   bumped commit, and upload that zip, never the unbumped artifact.
+
 ## Store permission justifications
 
 | Permission | Justification to paste |

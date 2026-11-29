@@ -19,9 +19,28 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      # Fails if a list download or conversion fails, or if the default lists exceed
+      # Chrome's 300,000-rule static budget.
       - run: pnpm filters
       - run: pnpm release
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Smoke test
+        run: pnpm smoke
+      - name: Read version
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      # The zip still carries the committed version: bump `version` in package.json and rebuild
+      # before uploading to the store (see docs/release-checklist.md).
       - uses: actions/upload-artifact@v4
         with:
-          name: extension-zip
+          name: adblocker-${{ steps.version.outputs.version }}-filters-${{ github.run_number }}-BUMP-VERSION-BEFORE-UPLOAD
           path: release/*.zip
+      - name: Upload smoke output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-output
+          path: smoke-output/
