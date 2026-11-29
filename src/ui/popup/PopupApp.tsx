@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { EXTENSION_NAME } from '../../shared/brand';
 import { sendApp, type PopupState, type UpdateResult } from '../../shared/messages';
 import { applyTheme } from '../theme';
+import { siteToggleView } from './siteToggle';
 
 const ERROR_TEXT = 'Something went wrong — try reopening';
+const RELOAD_TEXT = 'Saved — reload the page to apply';
 
 function Logo() {
   return (
@@ -45,7 +47,8 @@ function Skeleton() {
 export function PopupApp() {
   const [state, setState] = useState<PopupState | null>(null);
   const [tabId, setTabId] = useState<number | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -61,7 +64,8 @@ export function PopupApp() {
         setState(s);
       } catch {
         if (!cancelled) {
-          setError(true);
+          setError(ERROR_TEXT);
+          setLoadFailed(true);
           setState({ domain: null, siteEnabled: true, protectionEnabled: true, pageBlocked: 0, totalBlocked: 0, theme: 'system' });
         }
       }
@@ -73,14 +77,17 @@ export function PopupApp() {
 
   const toggleSite = useCallback(async () => {
     if (!state || state.domain === null || busy) return;
+    setError(null);
     setBusy(true);
+    let saved = false;
     try {
       const enabled = !state.siteEnabled;
       await sendApp<UpdateResult>({ ns: 'app', type: 'setSiteEnabled', domain: state.domain, enabled });
+      saved = true;
       setState({ ...state, siteEnabled: enabled });
       if (tabId !== null) await chrome.tabs.reload(tabId);
     } catch {
-      setError(true);
+      setError(saved ? RELOAD_TEXT : ERROR_TEXT);
     } finally {
       setBusy(false);
     }
@@ -88,30 +95,36 @@ export function PopupApp() {
 
   const toggleProtection = useCallback(async () => {
     if (!state || busy) return;
+    setError(null);
     setBusy(true);
     try {
       const protectionEnabled = !state.protectionEnabled;
       await sendApp<UpdateResult>({ ns: 'app', type: 'updateSettings', patch: { protectionEnabled } });
       setState({ ...state, protectionEnabled });
     } catch {
-      setError(true);
+      setError(ERROR_TEXT);
     } finally {
       setBusy(false);
     }
   }, [state, busy]);
 
   const pickElement = useCallback(async () => {
-    if (tabId === null) return;
+    if (tabId === null || busy) return;
+    setError(null);
+    setBusy(true);
     try {
       await sendApp<{ ok: true }>({ ns: 'app', type: 'openPicker', tabId });
       window.close();
     } catch {
-      setError(true);
+      setError(ERROR_TEXT);
+    } finally {
+      setBusy(false);
     }
-  }, [tabId]);
+  }, [tabId, busy]);
 
   if (!state) return <Skeleton />;
   const unavailable = state.domain === null;
+  const view = siteToggleView(state);
 
   return (
     <div className="popup">
@@ -129,24 +142,24 @@ export function PopupApp() {
       </div>
       <button
         type="button"
-        className={`site-toggle${state.siteEnabled ? '' : ' off'}`}
-        aria-pressed={state.siteEnabled}
-        disabled={unavailable || busy}
+        className={`site-toggle ${view.tone}`}
+        aria-pressed={view.tone === 'on'}
+        disabled={view.disabled || busy}
         onClick={() => void toggleSite()}
       >
         <span className="dot" aria-hidden="true" />
-        {unavailable ? 'Unavailable on this page' : state.siteEnabled ? 'Blocking on this site' : 'Paused on this site'}
+        {view.label}
       </button>
-      <button type="button" className="action" disabled={unavailable || tabId === null} onClick={() => void pickElement()}>
+      <button type="button" className="action" disabled={view.disabled || tabId === null || busy} onClick={() => void pickElement()}>
         Block an element
       </button>
       <div className="row">
         <span id="global-label">Global protection</span>
-        <button type="button" className="switch" aria-labelledby="global-label" aria-pressed={state.protectionEnabled} disabled={busy} onClick={() => void toggleProtection()}>
+        <button type="button" className="switch" aria-labelledby="global-label" aria-pressed={state.protectionEnabled} disabled={busy || loadFailed} onClick={() => void toggleProtection()}>
           {state.protectionEnabled ? 'ON' : 'OFF'}
         </button>
       </div>
-      {error && <p className="error" role="alert">{ERROR_TEXT}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }
