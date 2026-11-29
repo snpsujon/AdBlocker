@@ -1,0 +1,102 @@
+import { describe, expect, test, vi } from 'vitest';
+import { StatsTracker, makeIsAllowRule, type MatchedRule, type StatsDeps } from '../../src/background/stats';
+
+const m = (ruleId: number, rulesetId: string, tabId: number, timeStamp: number): MatchedRule => ({
+  rule: { ruleId, rulesetId },
+  tabId,
+  timeStamp,
+});
+
+const isAllow = (rulesetId: string, ruleId: number) => ruleId === 9;
+
+function fakeBaselines(initial: Record<number, number> = {}) {
+  const map = new Map<number, number>(Object.entries(initial).map(([k, v]) => [Number(k), v]));
+  return { get: async (t: number) => map.get(t), set: async (t: number, ts: number) => void map.set(t, ts) };
+}
+
+function makeDeps(over: Partial<StatsDeps>): StatsDeps {
+  return {
+    getMatchedRules: async () => ({ rulesInfo: [] }),
+    isAllowRule: isAllow,
+    storage: { get: async () => undefined, set: async () => undefined },
+    baselines: fakeBaselines(),
+    now: () => 0,
+    ...over,
+  };
+}
+
+describe('StatsTracker', () => {
+  test('poll counts only non-allow matches newer than lastPoll and persists', async () => {
+    const set = vi.fn(async () => undefined);
+    const getMatchedRules = vi.fn(async (f: { tabId?: number; minTimeStamp?: number }) => {
+      const all = [m(1, 'ruleset_2', 5, 150), m(9, 'ruleset_2', 5, 160), m(2, 'ruleset_3', 6, 90)];
+      return { rulesInfo: all.filter((r) => r.timeStamp >= (f.minTimeStamp ?? 0)) };
+    });
+    const t = new StatsTracker(
+      makeDeps({ getMatchedRules, storage: { get: async () => ({ total: 10, lastPoll: 100 }), set }, now: () => 200 }),
+    );
+    await t.poll();
+    expect(await t.total()).toBe(11);
+    expect(set).toHaveBeenCalledWith({ total: 11, lastPoll: 200 });
+    expect(getMatchedRules).toHaveBeenCalledWith({ minTimeStamp: 100 });
+  });
+
+  test('pageCount excludes allow rules and resets on navigation', async () => {
+    const all = [m(1, 'ruleset_2', 5, 10), m(1, 'ruleset_2', 5, 20), m(9, 'ruleset_2', 5, 22)];
+    const getMatchedRules = async (f: { tabId?: number; minTimeStamp?: number }) => ({
+      rulesInfo: all.filter((r) => r.tabId === f.tabId && r.timeStamp >= (f.minTimeStamp ?? 0)),
+    });
+    const t = new StatsTracker(makeDeps({ getMatchedRules, now: () => 15 }));
+    expect(await t.pageCount(5)).toBe(2);
+    await t.onNavigate(5);
+    expect(await t.pageCount(5)).toBe(1);
+  });
+
+  test('pageCount baseline survives a new tracker instance (worker restart)', async () => {
+    const baselines = fakeBaselines();
+    const all = [m(1, 'ruleset_2', 5, 10), m(1, 'ruleset_2', 5, 20)];
+    const getMatchedRules = async (f: { tabId?: number; minTimeStamp?: number }) => ({
+      rulesInfo: all.filter((r) => r.timeStamp >= (f.minTimeStamp ?? 0)),
+    });
+    await new StatsTracker(makeDeps({ getMatchedRules, baselines })).onNavigate(5, 15);
+    expect(await new StatsTracker(makeDeps({ getMatchedRules, baselines })).pageCount(5)).toBe(1);
+  });
+
+  test('pageCount falls back to last cached count on quota error', async () => {
+    let fail = false;
+    const getMatchedRules = async () => {
+      if (fail) throw new Error('quota');
+      return { rulesInfo: [m(1, 'ruleset_2', 5, 10)] };
+    };
+    const t = new StatsTracker(makeDeps({ getMatchedRules }));
+    expect(await t.pageCount(5)).toBe(1);
+    fail = true;
+    expect(await t.pageCount(5)).toBe(1);
+    expect(await t.pageCount(6)).toBe(0);
+  });
+
+  test('poll never throws when quota is exceeded; total unchanged', async () => {
+    const set = vi.fn(async () => undefined);
+    const t = new StatsTracker(
+      makeDeps({
+        getMatchedRules: async () => {
+          throw new Error('quota');
+        },
+        storage: { get: async () => ({ total: 10, lastPoll: 100 }), set },
+        now: () => 200,
+      }),
+    );
+    await expect(t.poll()).resolves.toBeUndefined();
+    expect(await t.total()).toBe(10);
+    expect(set).not.toHaveBeenCalled();
+  });
+});
+
+describe('makeIsAllowRule', () => {
+  test('checks static index and dynamic set', () => {
+    const f = makeIsAllowRule({ ruleset_2: [9] }, new Set([77]));
+    expect(f('ruleset_2', 9)).toBe(true);
+    expect(f('ruleset_2', 1)).toBe(false);
+    expect(f('_dynamic', 77)).toBe(true);
+  });
+});

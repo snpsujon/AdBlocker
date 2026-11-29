@@ -1,11 +1,77 @@
 import { TsWebExtension, type Message } from '@adguard/tswebextension/mv3';
 import { bootstrap } from './bootstrap';
 import { EngineController } from './engine';
+import { StatsTracker, applyBadgeSetting, makeIsAllowRule } from './stats';
 import { loadSettings } from './storage';
+import type { Settings } from '../shared/settings';
 
 const engine = new TsWebExtension('/web-accessible-resources/redirects');
 const controller = new EngineController(engine);
 const handleEngineMessage = engine.getMessageHandler();
+
+// --- Stats ---------------------------------------------------------------
+let staticAllowIds: Record<string, number[]> = {};
+let dynamicAllowIds = new Set<number>();
+let isAllowRule = makeIsAllowRule(staticAllowIds, dynamicAllowIds);
+const rebuildIsAllowRule = () => { isAllowRule = makeIsAllowRule(staticAllowIds, dynamicAllowIds); };
+
+const STATS_KEY = 'stats';
+const baselineKey = (tabId: number) => `tabBaseline:${tabId}`;
+const tracker = new StatsTracker({
+  // Chrome names the list `rulesMatchedInfo`; the tracker's interface calls it `rulesInfo`.
+  getMatchedRules: async (f) => ({
+    rulesInfo: (await chrome.declarativeNetRequest.getMatchedRules(f)).rulesMatchedInfo,
+  }),
+  isAllowRule: (rulesetId, ruleId) => isAllowRule(rulesetId, ruleId),
+  storage: {
+    get: async () => (await chrome.storage.local.get(STATS_KEY))[STATS_KEY] as { total: number; lastPoll: number } | undefined,
+    set: (v) => chrome.storage.local.set({ [STATS_KEY]: v }),
+  },
+  baselines: {
+    get: async (tabId) => (await chrome.storage.session.get(baselineKey(tabId)))[baselineKey(tabId)] as number | undefined,
+    set: (tabId, ts) => chrome.storage.session.set({ [baselineKey(tabId)]: ts }),
+  },
+  now: () => Date.now(),
+});
+
+const loadStaticAllowIds = async () => {
+  try {
+    const res = await fetch(chrome.runtime.getURL('filters/allow-ids.json')); // local extension file
+    staticAllowIds = (await res.json()) as Record<string, number[]>;
+    rebuildIsAllowRule();
+  } catch (e) {
+    console.error('[stats] failed to load allow-ids.json:', e);
+  }
+};
+
+const refreshDynamicAllowIds = async () => {
+  try {
+    const rules = await chrome.declarativeNetRequest.getDynamicRules();
+    dynamicAllowIds = new Set(
+      rules.filter((r) => r.action.type === 'allow' || r.action.type === 'allowAllRequests').map((r) => r.id),
+    );
+    rebuildIsAllowRule();
+  } catch (e) {
+    console.error('[stats] failed to read dynamic rules:', e);
+  }
+};
+
+const applyAndRefresh = async (settings: Settings) => {
+  const issues = await controller.apply(settings);
+  await refreshDynamicAllowIds();
+  return issues;
+};
+
+// All registered synchronously at top level so events that wake the worker are not lost.
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'stats') void tracker.poll();
+});
+chrome.webNavigation.onCommitted.addListener((d) => {
+  if (d.frameId === 0) tracker.onNavigate(d.tabId, d.timeStamp).catch((e: unknown) => console.error('[stats] onNavigate failed:', e));
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove(baselineKey(tabId)).catch((e: unknown) => console.error('[stats] baseline cleanup failed:', e));
+});
 
 // Read-only debugging hooks (used by scripts/smoke.ts via the worker console).
 Object.defineProperties(self, {
@@ -26,4 +92,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // Every worker boot, not just onInstalled: MV3 workers are terminated and restarted constantly.
-bootstrap({ controller, loadSettings }).catch((e: unknown) => console.error('[background] bootstrap failed:', e));
+chrome.alarms
+  .get('stats')
+  .then((a) => (a ? undefined : chrome.alarms.create('stats', { periodInMinutes: 1 })))
+  .catch((e: unknown) => console.error('[stats] alarm setup failed:', e));
+void loadStaticAllowIds();
+loadSettings().then(applyBadgeSetting).catch((e: unknown) => console.error('[stats] badge init failed:', e));
+
+bootstrap({ controller: { apply: applyAndRefresh }, loadSettings })
+  .catch((e: unknown) => console.error('[background] bootstrap failed:', e));
