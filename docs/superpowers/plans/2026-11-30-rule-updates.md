@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Installed extensions pick up new hiding, scriptlet and (capped) network rules from the owner's GitHub Pages feed every 6 hours, without a store release.
+**Goal:** Installed extensions pick up new hiding and (capped) network rules from the owner's GitHub Pages feed every 6 hours, without a store release.
 
 **Architecture:** A CI job diffs AdGuard's current MV3 list text against each release's bundled snapshot, adds `hotfixes.txt`, sanitises everything, and publishes `feed/v1/<version>.json`. The extension's `RuleUpdater` fetches that file, validates it, stores it, and `EngineController` adds it to the engine config as `customFilters` (converted like user rules), dropping feed network rules if Chrome's dynamic budget overflows.
 
@@ -12,6 +12,7 @@
 
 ## Global Constraints
 
+- Feed carries hiding + network rules only (owner decision after Task 1 spike): scriptlet rules (`#%#//scriptlet(`, `##+js(`) are stripped/rejected like JS — the engine never runs them from custom filters.
 - No remote code: feed rules are data; raw JS rules (`#%#`/`#@%#` not followed by `//scriptlet(`) are stripped by the builder and rejected again in the extension; all feed custom filters use `trusted: false`.
 - Feed requests: `GET ${FEED_BASE_URL}/feed/v1/${version}.json`, `cache: 'no-store'`, `credentials: 'omit'`, no query string, 15 s timeout.
 - `FEED_BASE_URL` lives in `src/shared/brand.ts`, default `''`; empty ⇒ feature inert (no alarm, no fetch, no UI toggle).
@@ -68,8 +69,8 @@ tests/shared/feed.test.ts, tests/background/updates.test.ts, tests/scripts/feed-
 - [ ] **Step 2: Run** `pnpm test tests/background/engine.test.ts` → FAIL.
 - [ ] **Step 3: Implement** the param (default `[]`) and `toEngineCustomFilter`.
 - [ ] **Step 4: Run** → PASS.
-- [ ] **Step 5: Smoke probe.** Add a dev-only esbuild define `__DEV_CUSTOM_FILTERS__` (JSON string, default `"[]"`, only honoured when not production) that `EngineController.run` passes through `toEngineCustomFilter`. Smoke builds once with a spike filter `100002` containing: `smoke-feed.test##.feed-ad`, `smoke-feed.test#%#//scriptlet('set-constant', 'feedFlag', 'true')`, `||feed-block.test^`; then on a local page at `smoke-feed.test` (use the existing `*.test` host mapping) asserts `.feed-ad` hidden, `window.feedFlag === true` in the main world, and a fetch to `https://feed-block.test/x.js` fails with `ERR_BLOCKED_BY_CLIENT`.
-- [ ] **Step 6: Run** `pnpm build && pnpm smoke`. Expected: all previous checks + 3 new PASS. If any of the three rule kinds does not take effect, STOP and report BLOCKED with the engine result issues — the design assumes all three work.
+- [ ] **Step 5: Smoke probe.** Add a dev-only esbuild define `__DEV_CUSTOM_FILTERS__` (JSON string, default `"[]"`, only honoured when not production) that `EngineController.run` passes through `toEngineCustomFilter`. Smoke builds once with a spike filter `100002` containing: `smoke-feed.test##.feed-ad`, `smoke-feed.test#%#//scriptlet('set-constant', 'feedFlag', 'true')`, `||feed-block.test^`; then on a local page at `smoke-feed.test` (use the existing `*.test` host mapping) asserts `.feed-ad` hidden, `window.feedFlag` stays undefined in the main world (scriptlets from custom filters never run), and a fetch to `https://feed-block.test/x.js` fails with `ERR_BLOCKED_BY_CLIENT`.
+- [ ] **Step 6: Run** `pnpm build && pnpm smoke`. Expected: all previous checks + 3 new PASS. RESULT (recorded): hiding and network PASS, scriptlet does not run (engine policy). Owner chose hiding + network only: assert the scriptlet does NOT run (`window.feedFlag` undefined) as a documented limitation check.
 - [ ] **Step 7: Commit** `feat(engine): pass custom filters to the engine (spike verified in smoke)`.
 
 ---
@@ -86,8 +87,8 @@ tests/shared/feed.test.ts, tests/background/updates.test.ts, tests/scripts/feed-
   export const FEED_MAX_BYTES = 2 * 1024 * 1024;
   export function isNetworkRule(rule: string): boolean;        // not cosmetic (##, #@#, #?#, #$#, #@$#, #%#, #@%#, $$, #$?#) and not comment
   export function isJsRule(rule: string): boolean;             // #%#/#@%# not followed by //scriptlet(
-  export function isTrustedScriptlet(rule: string): boolean;   // scriptlet name starts with trusted-
-  export function sanitiseRules(lines: string[]): { rules: string[]; dropped: number };  // trims, drops blank/!-comments/JS/trusted/invalid, dedupes (order kept)
+  export function isScriptletRule(rule: string): boolean;      // #%#//scriptlet(, #@%#//scriptlet(, ##+js(, #@#+js(
+  export function sanitiseRules(lines: string[]): { rules: string[]; dropped: number };  // trims, drops blank/!-comments/JS/scriptlet/invalid, dedupes (order kept)
   export function canonicalFeedBody(f: Omit<FeedFile, 'sha256'>): string;  // JSON.stringify with keys in fixed order schema,version,generatedAt,lists(sorted keys),hotfixes
   export async function sha256Hex(text: string): Promise<string>;           // globalThis.crypto.subtle
   ```
@@ -95,8 +96,8 @@ tests/shared/feed.test.ts, tests/background/updates.test.ts, tests/scripts/feed-
 - [ ] **Step 1: Failing tests:**
   - `isNetworkRule`: true for `||ads.example^`, `@@||ok.example^$document`, `/banner\d+/`; false for `example.com##.ad`, `example.com#%#//scriptlet('x')`, `example.com$$script`, `! comment`.
   - `isJsRule('a.com#%#alert(1)')` true; `isJsRule("a.com#%#//scriptlet('abort-on-property-read','x')")` false; `isJsRule('a.com#@%#x()')` true.
-  - `isTrustedScriptlet("a.com#%#//scriptlet('trusted-set-cookie','a','b')")` true; uBO form `a.com##+js(trusted-set-cookie, a, b)` true.
-  - `sanitiseRules(['', '! c', '||a.com^', '||a.com^', 'b.com#%#alert(1)', "c.com#%#//scriptlet('trusted-click-element','x')", '##', 'd.com##.ad'])` → `{ rules: ['||a.com^', 'd.com##.ad'], dropped: 4 }` (duplicate counted as dropped; blank and comment not counted).
+  - `isScriptletRule("a.com#%#//scriptlet('set-constant','a','1')")` true; uBO form `a.com##+js(set-constant, a, 1)` true; `a.com##.ad` false.
+  - `sanitiseRules(['', '! c', '||a.com^', '||a.com^', 'b.com#%#alert(1)', "c.com#%#//scriptlet('set-constant','x','1')", '##', 'd.com##.ad'])` → `{ rules: ['||a.com^', 'd.com##.ad'], dropped: 4 }` (duplicate counted as dropped; blank and comment not counted).
   - `canonicalFeedBody` is identical for `lists: {'18': [...], '2': [...]}` and `{'2': [...], '18': [...]}`.
   - `sha256Hex('abc')` = `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`.
 - [ ] **Step 2: Run → FAIL. Step 3: Implement** (reuse `validateCustomRules` per line for validity). **Step 4: Run → PASS.**
@@ -226,7 +227,7 @@ tests/shared/feed.test.ts, tests/background/updates.test.ts, tests/scripts/feed-
 
 **Files:** Modify `scripts/smoke.ts`, `docs/privacy-policy.md`, `docs/release-checklist.md`, `README.md`; Create `.github/workflows/publish-feed.yml`
 
-- [ ] **Step 1: Smoke (replaces Task 1's define-based probe):** the smoke server also serves `/feed/v1/<version>.json`. Build with `__DEV_FEED_BASE_URL__` pointing at it (dev build). Generate the feed with `buildFeedFile` (current = snapshot + spike rules from Task 1 Step 5, hotfixes = `smoke-feed.test##.hotfix-ad`). Trigger a fetch (worker eval: dispatch the alarm handler or call a read-only-safe debug hook `__fetchRuleUpdatesNow`, dev builds only) and assert: `.feed-ad` and `.hotfix-ad` hidden, `feedFlag === true`, `feed-block.test` blocked; then serve a feed whose hash is wrong → previous rules still active and `getStatus.issues` has kind `'updates'`; then serve a feed containing `smoke-feed.test#%#window.jsRan=true` with a valid hash → `window.jsRan` is undefined; then turn `ruleUpdatesEnabled` off via `updateSettings` → `.feed-ad` visible after reload.
+- [ ] **Step 1: Smoke (replaces Task 1's define-based probe):** the smoke server also serves `/feed/v1/<version>.json`. Build with `__DEV_FEED_BASE_URL__` pointing at it (dev build). Generate the feed with `buildFeedFile` (current = snapshot + spike rules from Task 1 Step 5, hotfixes = `smoke-feed.test##.hotfix-ad`). Trigger a fetch (worker eval: dispatch the alarm handler or call a read-only-safe debug hook `__fetchRuleUpdatesNow`, dev builds only) and assert: `.feed-ad` and `.hotfix-ad` hidden, `feed-block.test` blocked; then serve a feed whose hash is wrong → previous rules still active and `getStatus.issues` has kind `'updates'`; then serve a feed containing `smoke-feed.test#%#window.jsRan=true` and a scriptlet rule with a valid hash → neither runs (`window.jsRan`, `window.feedFlag` undefined); then turn `ruleUpdatesEnabled` off via `updateSettings` → `.feed-ad` visible after reload.
 - [ ] **Step 2: Run** `pnpm build && pnpm smoke` → all PASS.
 - [ ] **Step 3: Workflow** `publish-feed.yml`: `on: schedule '17 */6 * * *'`, `workflow_dispatch`, `push` to `main` with `paths: [hotfixes.txt]`; `permissions: { contents: read, pages: write, id-token: write }`; steps: checkout, pnpm/action-setup@v4, setup-node@v4 (22, cache pnpm), `pnpm install --frozen-lockfile`, download the 3 newest releases' `filters-snapshot-*.zip` assets with `gh release list/download` (env `GH_TOKEN: ${{ github.token }}`) into `feed-snapshots/<version>/`, `pnpm feed`, `actions/upload-pages-artifact@v3` (path `public-feed`), `actions/deploy-pages@v4`. Validate YAML parses (js-yaml from node_modules).
 - [ ] **Step 4: Docs:**

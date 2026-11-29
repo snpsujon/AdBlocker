@@ -6,7 +6,7 @@ Builds on: `2026-11-29-adblocker-design.md` (v1.0)
 
 ## 1. Intent and why
 
-Sites that detect ad blockers (and YouTube) change their detection every few days. Today a fix reaches users only through a Chrome Web Store release (1–3 days of review plus the owner's release cadence). This feature lets new **hiding rules and anti-adblock scriptlet rules** reach installed extensions within hours, and lets the owner push a hand-written fix for a broken site in minutes.
+Sites that detect ad blockers (and YouTube) change their detection every few days. Today a fix reaches users only through a Chrome Web Store release (1–3 days of review plus the owner's release cadence). This feature lets new **hiding rules and network-blocking rules** reach installed extensions within hours (owner decision 2026-11-30 after the engine spike: downloaded scriptlet rules never run — see §5), and lets the owner push a hand-written fix for a broken site in minutes.
 
 ## 2. Goals
 
@@ -30,8 +30,10 @@ Sites that detect ad blockers (and YouTube) change their detection every few day
 
 ## 5. Constraints
 
+- **Scriptlets are excluded from the feed.** The engine (7.0.1) treats scriptlet and JS rules from custom filters as remote code and applies nothing without the `chrome.userScripts` API; the owner chose not to add that permission. The feed builder strips scriptlet rules and the extension rejects them, so the feed only carries what actually takes effect. Script fixes keep shipping with store releases.
+
 - Manifest V3; the engine (`@adguard/tswebextension` 7.0.1) takes extra lists via the configuration's `customFilters: { filterId, content, trusted, conversionData? }[]`. Network rules from custom filters become **dynamic DNR rules**, which share Chrome's ~30,000 safe dynamic-rule budget with the user's allowlist and custom rules.
-- The feed's network rules are capped at **5,000** total; beyond that, network rules are dropped (hiding and scriptlet rules are never dropped for this reason) and a `'limit'` issue is reported.
+- The feed's network rules are capped at **5,000** total; beyond that, network rules are dropped (hiding rules are never dropped for this reason) and a `'limit'` issue is reported.
 - Feed lives on GitHub Pages of the owner's public repo; until the repo exists, `FEED_BASE_URL` in `src/shared/brand.ts` is empty and the feature is fully inert (no requests, setting hidden).
 - Host access: the manifest already has `<all_urls>`, so no new permission is needed. No new manifest permissions are added.
 
@@ -87,7 +89,7 @@ Sites that detect ad blockers (and YouTube) change their detection every few day
 ## 9. Testing expectations
 
 - Unit: feed diffing (added lines only, comments ignored, JS stripped), feed validation (shape, version mismatch, oversize, bad hash, mixed valid/invalid rules), network-rule cap, config assembly (customFilters only for enabled lists; none when setting off or URL empty), settings migration, alarm creation idempotent.
-- Smoke: serve a feed file from the local smoke server (override `FEED_BASE_URL` at build time via a dev-only define), verify a hiding rule and a network rule from the feed take effect without rebuilding, and that a feed containing a raw JS rule does not execute it.
+- Smoke: serve a feed file from the local smoke server (override `FEED_BASE_URL` at build time via a dev-only define), verify a hiding rule and a network rule from the feed take effect without rebuilding, and that scriptlet/JS rules in a feed are not executed.
 
 ## 10. Decided by the owner
 
@@ -100,9 +102,9 @@ Sites that detect ad blockers (and YouTube) change their detection every few day
 
 ## 11a. Builder-check answers (my calls)
 
-1. **Network cap and the shared dynamic budget.** The 5,000 cap counts network-rule *lines* in feed text (any line that isn't a cosmetic/scriptlet/HTML rule), not converted DNR rules — simple and predictable. User rules win: if an apply with the overlay returns a dynamic-rules `limit` issue, re-apply once with the overlay's network rules removed (hiding/scriptlet rules kept) and report "Some update rules were skipped (Chrome's rule limit)".
+1. **Network cap and the shared dynamic budget.** The 5,000 cap counts network-rule *lines* in feed text (any line that isn't a cosmetic/scriptlet/HTML rule), not converted DNR rules — simple and predictable. User rules win: if an apply with the overlay returns a dynamic-rules `limit` issue, re-apply once with the overlay's network rules removed (hiding rules kept) and report "Some update rules were skipped (Chrome's rule limit)".
 2. **Extension updates.** The stored feed records the `version` it was fetched for. On boot, if it differs from `chrome.runtime.getManifest().version`, the stored overlay is discarded (not applied) and a fetch is triggered. A 404 for the current version means "no overlay", not "keep the old one".
-3. **Feed rules → engine.** Each feed list is converted exactly like user rules (`new FilterList(text)` → `{ content, conversionData }`, see `toEngineUserrules`). Whatever the engine's runtime conversion can't express is dropped by the engine; that's accepted. Scriptlets work only if the scriptlet exists in the bundled engine (always true for AdGuard list scriptlets). **The plan's first task is a spike**: feed a custom filter containing one hiding rule, one scriptlet rule and one `||host^` network rule through `customFilters` and prove all three take effect in the smoke browser, before building the rest.
+3. **Feed rules → engine.** Each feed list is converted exactly like user rules (`new FilterList(text)` → `{ content, conversionData }`, see `toEngineUserrules`). Whatever the engine's runtime conversion can't express is dropped by the engine; that's accepted. Scriptlets work only if the scriptlet exists in the bundled engine (always true for AdGuard list scriptlets). **The plan's first task is a spike**: feed a custom filter containing one hiding rule, one scriptlet rule and one `||host^` network rule through `customFilters` (result: hiding and network take effect; scriptlet does not — hence the exclusion above) in the smoke browser, before building the rest.
 4. **Snapshot contents.** The snapshot is the exact raw `filter_<id>.txt` files that were bundled (downloaded from `filters.adtidy.org/extension/chromium-mv3/filters/<id>.txt`); the feed job diffs the same URLs. A rule AdGuard *changed* appears as an added line while the old bundled line stays active — accepted (non-goal: removals).
 5. **Bootstrapping.** The first feed-capable release is the first version containing this feature (expected 0.2.0); `FEED_BASE_URL` is set in that release. Without a GitHub repo here, the workflow is verified by unit tests of its scripts plus YAML parsing; end-to-end runs happen once the repo exists (release checklist item).
 6. **Hotfixes.** One `hotfixes.txt` applies to every supported version, regardless of which lists are enabled (it's the owner's own fixes). Hotfix network rules count toward the 5,000 cap and take priority over list rules when trimming.
