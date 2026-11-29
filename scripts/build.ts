@@ -42,7 +42,7 @@ async function main(): Promise<void> {
   if (!(await exists(FILTERS_CACHE)) || !(await exists(WAR_CACHE))) {
     throw new Error(`${FILTERS_CACHE} or ${WAR_CACHE} is missing — run pnpm filters first`);
   }
-  const production = process.env.NODE_ENV === 'production';
+  const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 
   await rm(DIST, { recursive: true, force: true });
   await mkdir(DIST, { recursive: true });
@@ -80,6 +80,8 @@ async function main(): Promise<void> {
   const pkg = JSON.parse(await readFile('package.json', 'utf8')) as { version: string };
   const manifest = buildManifest({ version: pkg.version, rulesetIds: FILTER_CATALOG.map((f) => f.id) });
   await writeFile(path.join(DIST, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+  await writeFile('build-cache/build-info.json', JSON.stringify({ mode: production ? 'production' : 'development', builtAt: new Date().toISOString() }));
 
   console.log(`Built ${DIST}/ (${production ? 'production' : 'development'})`);
 }

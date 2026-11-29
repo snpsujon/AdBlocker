@@ -24,7 +24,21 @@ export async function zipDist(distDir: string, outFile: string): Promise<void> {
   await writeFile(outFile, zipSync(files, { level: 6 }));
 }
 
+/** Throws unless build-info JSON text (or undefined when missing) says the last build was production. */
+export function assertProductionBuild(buildInfo: string | undefined): void {
+  const msg = 'dist/ is a development build — run pnpm release';
+  if (buildInfo === undefined) throw new Error(msg);
+  let mode: unknown;
+  try {
+    mode = (JSON.parse(buildInfo) as { mode?: unknown }).mode;
+  } catch {
+    throw new Error(msg);
+  }
+  if (mode !== 'production') throw new Error(msg);
+}
+
 async function main(): Promise<void> {
+  assertProductionBuild(await readFile('build-cache/build-info.json', 'utf8').catch(() => undefined));
   const pkg = JSON.parse(await readFile('package.json', 'utf8')) as { version: string };
   const outFile = path.join('release', `adblocker-${pkg.version}.zip`);
   await zipDist('dist', outFile);

@@ -14,6 +14,7 @@
     "filters": "tsx scripts/fetch-filters.ts",
     "build": "tsx scripts/build.ts",
     "package": "tsx scripts/package.ts",
+    "release": "tsx scripts/build.ts --production && tsx scripts/package.ts",
     "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {

@@ -5,7 +5,7 @@
 1. Bump `version` in `package.json` (the manifest takes its version from it).
 2. `pnpm install --frozen-lockfile`
 3. `pnpm typecheck && pnpm test`
-4. `pnpm filters && NODE_ENV=production pnpm build && pnpm package` (PowerShell: set `$env:NODE_ENV="production"` first; fetches fresh filter lists; writes `release/adblocker-<version>.zip`)
+4. `pnpm filters && pnpm release` (production build, then zip; fetches fresh filter lists; writes `release/adblocker-<version>.zip`)
 5. `pnpm smoke` (Playwright Chromium end-to-end checks; output goes to the gitignored `smoke-output/`)
 6. Run the manual checks below in real Google Chrome, loading `dist/` unpacked in a clean profile.
 7. Upload `release/adblocker-<version>.zip` in the Chrome Web Store dashboard.

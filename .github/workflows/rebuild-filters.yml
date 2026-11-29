@@ -5,6 +5,9 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   rebuild:
     runs-on: ubuntu-latest
@@ -17,10 +20,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm filters
-      - run: pnpm build
-        env:
-          NODE_ENV: production
-      - run: pnpm package
+      - run: pnpm release
       - uses: actions/upload-artifact@v4
         with:
           name: extension-zip

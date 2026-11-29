@@ -29,7 +29,7 @@ pnpm build     # builds dist/
 
 Then open `chrome://extensions`, enable Developer mode, choose "Load unpacked" and select `dist/`.
 
-`pnpm package` writes `release/adblocker-<version>.zip` for store upload. See [docs/release-checklist.md](docs/release-checklist.md).
+`pnpm release` makes a production build and writes `release/adblocker-<version>.zip` for store upload (`pnpm package` alone refuses a development build). See [docs/release-checklist.md](docs/release-checklist.md).
 
 ## Tests
 

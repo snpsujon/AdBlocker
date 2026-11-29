@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
-import { zipDist } from '../../scripts/package';
+import { zipDist, assertProductionBuild } from '../../scripts/package';
 
 test('zips dist contents at the archive root with no dist/ prefix', async () => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'zipdist-'));
@@ -19,4 +19,11 @@ test('zips dist contents at the archive root with no dist/ prefix', async () => 
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('assertProductionBuild accepts production, rejects development or missing', () => {
+  expect(() => assertProductionBuild('{"mode":"production","builtAt":"x"}')).not.toThrow();
+  expect(() => assertProductionBuild('{"mode":"development"}')).toThrow(/pnpm release/);
+  expect(() => assertProductionBuild(undefined)).toThrow(/pnpm release/);
+  expect(() => assertProductionBuild('not json')).toThrow(/pnpm release/);
 });
