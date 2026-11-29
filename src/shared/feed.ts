@@ -15,6 +15,9 @@ export const FEED_MAX_BYTES = 2 * 1024 * 1024;
 const SCRIPTLET = /#@?%#\/\/scriptlet\(|#@?#\+js\(/;
 const RAW_JS = /#@?%#(?!\/\/scriptlet\()/;
 
+// Content-modifying network options are never admitted.
+const BODY_MODIFIERS = new Set(['replace', 'jsonprune', 'hls']);
+
 export type FeedRuleKind = 'hiding' | 'network' | 'rejected';
 
 // Classification comes from the agtree parse so counting and admission cannot disagree.
@@ -36,11 +39,13 @@ export function feedRuleKind(line: string): FeedRuleKind {
   }
   if (node.type === 'NetworkRule') {
     if (/\s/.test(node.pattern.value)) return 'rejected';
-    const hasReplace = node.modifiers?.children.some((m) => m.name.value === 'replace');
-    return hasReplace ? 'rejected' : 'network';
+    const hasBodyModifier = node.modifiers?.children.some((m) =>
+      BODY_MODIFIERS.has(m.name.value.toLowerCase()),
+    );
+    return hasBodyModifier ? 'rejected' : 'network';
   }
   if (node.type === 'ElementHidingRule') {
-    return /:(?:style|remove)\(/.test(r) ? 'rejected' : 'hiding';
+    return /:(?:style|remove(?:-attr|-class)?)\s*\(/i.test(r) ? 'rejected' : 'hiding';
   }
   return 'rejected';
 }
