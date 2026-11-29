@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
+  "packageManager": "pnpm@11.1.3",
   "engines": {
     "node": ">=22"
   },
@@ -30,6 +31,7 @@
     "@types/react": "18.3.32",
     "@types/react-dom": "18.3.7",
     "esbuild": "0.28.2",
+    "fflate": "0.8.2",
     "jsdom": "31.0.1",
     "playwright": "1.65.1",
     "tsx": "4.23.15",

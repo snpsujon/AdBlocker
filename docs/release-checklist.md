@@ -1,0 +1,51 @@
+# Release checklist
+
+## Cutting a release
+
+1. Bump `version` in `package.json` (the manifest takes its version from it).
+2. `pnpm install --frozen-lockfile`
+3. `pnpm typecheck && pnpm test`
+4. `pnpm filters && NODE_ENV=production pnpm build && pnpm package` (PowerShell: set `$env:NODE_ENV="production"` first; fetches fresh filter lists; writes `release/adblocker-<version>.zip`)
+5. `pnpm smoke` (Playwright Chromium end-to-end checks; output goes to the gitignored `smoke-output/`)
+6. Run the manual checks below in real Google Chrome, loading `dist/` unpacked in a clean profile.
+7. Upload `release/adblocker-<version>.zip` in the Chrome Web Store dashboard.
+
+## Store permission justifications
+
+| Permission | Justification to paste |
+| --- | --- |
+| `<all_urls>` host access, `scripting`, content scripts | Apply blocking and element hiding on every site the user visits. |
+| `declarativeNetRequest`, `declarativeNetRequestFeedback` | Block ad/tracker requests, and read matched rules to count blocks shown in the popup. |
+| `webRequest`, `webNavigation`, `tabs` | The blocking engine needs request and frame context; `tabs` provides the current page address for pause-on-site and the per-page counter. |
+| `activeTab` | The element picker acts on the tab the user is using. |
+| `storage`, `unlimitedStorage` | Store settings and the bundled filter data locally. |
+| `alarms` | Periodic roll-up of blocked-request statistics. |
+| `contextMenus` | "Block this element" context-menu entry. |
+
+Single-purpose statement: blocks ads, trackers, cookie banners and distractions on web pages. No data is collected (see `docs/privacy-policy.md`).
+
+## Manual checks (real Google Chrome, load unpacked from `dist/`)
+
+- [ ] News site: ads are gone and the page layout has no big empty holes.
+- [ ] YouTube: 3 different videos play with no pre-roll ads.
+- [ ] EU cookie-banner site (e.g. bbc.co.uk): banner hidden with "Cookie banners" on; banner reappears with it off.
+- [ ] Popup-heavy blog: newsletter/survey popups and floating widgets are hidden per the Distractions toggles.
+- [ ] Pause on a site, then resume; the pause covers subdomains (e.g. www.youtube.com and m.youtube.com).
+- [ ] Element picker: pick a banner, it disappears, survives a page reload, and the rule appears under Custom rules.
+- [ ] Settings persist across a full browser restart.
+- [ ] Dark mode follows the OS theme (and the manual override works).
+- [ ] Popup count and lifetime total increase while browsing.
+
+## Known limitations
+
+- Right after the background service worker wakes from idle, the first page loaded gets network blocking but no generic cosmetic hiding (engine behaviour). The next load is fine.
+- `cspRules` warnings from AdGuard's own filter lists in the service worker console are expected.
+- The bundle is large (about 124 MB unzipped, mostly converted filter rulesets).
+
+## Store listing to-dos (owner)
+
+- [ ] Final extension name and icon (placeholder: `AdBlocker` and a shield icon). The name is one constant, `EXTENSION_NAME` in `src/shared/brand.ts`.
+- [ ] Screenshots (popup, settings, a before/after page).
+- [ ] After creating the public GitHub repository, set `SOURCE_URL` in `src/shared/brand.ts`.
+- [ ] Host the privacy policy (e.g. GitHub Pages from `docs/privacy-policy.md`) and paste its URL into the listing.
+- [ ] Write store description copy (do not use other blockers' names or logos).
