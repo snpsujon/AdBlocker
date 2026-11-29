@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
-import { zipDist, assertProductionBuild } from '../../scripts/package';
+import { zipDist, assertProductionBuild, isPackagedTopLevel } from '../../scripts/package';
 
 test('zips dist contents at the archive root with no dist/ prefix', async () => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'zipdist-'));
@@ -19,6 +19,37 @@ test('zips dist contents at the archive root with no dist/ prefix', async () => 
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('skips _metadata and other reserved top-level _ entries, keeps _locales and nested _ files', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'zipdist-'));
+  try {
+    const dist = path.join(tmp, 'dist');
+    for (const d of ['_metadata', '_locales/en', '_other', 'a/_nested']) await mkdir(path.join(dist, d), { recursive: true });
+    await writeFile(path.join(dist, 'manifest.json'), '{}');
+    await writeFile(path.join(dist, '_metadata', 'verified_contents.json'), '{}');
+    await writeFile(path.join(dist, '_other', 'x.txt'), 'x');
+    await writeFile(path.join(dist, '_top.txt'), 'x');
+    await writeFile(path.join(dist, '_locales', 'en', 'messages.json'), '{}');
+    await writeFile(path.join(dist, 'a', '_nested', 'ok.js'), '1');
+    const out = path.join(tmp, 'x.zip');
+    await zipDist(dist, out);
+    expect(Object.keys(unzipSync(new Uint8Array(await readFile(out)))).sort()).toEqual([
+      '_locales/en/messages.json', 'a/_nested/ok.js', 'manifest.json',
+    ]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('isPackagedTopLevel', () => {
+  expect(isPackagedTopLevel('_metadata')).toBe(false);
+  expect(isPackagedTopLevel('_locales')).toBe(true);
+  expect(isPackagedTopLevel('filters')).toBe(true);
+});
+
+test('package error message is plain ASCII', () => {
+  expect(() => assertProductionBuild(undefined)).toThrow('dist/ is a development build - run pnpm release');
 });
 
 test('assertProductionBuild accepts production, rejects development or missing', () => {

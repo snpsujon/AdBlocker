@@ -3,8 +3,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zipSync, type Zippable } from 'fflate';
 
+/**
+ * M2: Chrome reserves top-level names starting with "_" (it writes _metadata/ into unpacked
+ * extensions it has loaded, and the store rejects packages containing it). Only _locales is valid.
+ */
+export function isPackagedTopLevel(name: string): boolean {
+  return !name.startsWith('_') || name === '_locales';
+}
+
 async function collect(root: string, dir: string, out: Zippable): Promise<void> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (dir === root && !isPackagedTopLevel(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       await collect(root, full, out);
@@ -26,7 +35,7 @@ export async function zipDist(distDir: string, outFile: string): Promise<void> {
 
 /** Throws unless build-info JSON text (or undefined when missing) says the last build was production. */
 export function assertProductionBuild(buildInfo: string | undefined): void {
-  const msg = 'dist/ is a development build — run pnpm release';
+  const msg = 'dist/ is a development build - run pnpm release';
   if (buildInfo === undefined) throw new Error(msg);
   let mode: unknown;
   try {

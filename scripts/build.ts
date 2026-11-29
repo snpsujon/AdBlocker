@@ -98,6 +98,8 @@ async function main(): Promise<void> {
   }
 
   await cp('src/static/icons', path.join(DIST, 'icons'), { recursive: true });
+  await cp('LICENSE', path.join(DIST, 'LICENSE')); // M7: GPL text ships inside the zip
+
   await cp(FILTERS_CACHE, path.join(DIST, 'filters'), { recursive: true });
   // Rulesets reference /web-accessible-resources/redirects/<file>: copy the tree as-is.
   await cp(WAR_CACHE, path.join(DIST, 'web-accessible-resources'), { recursive: true });
