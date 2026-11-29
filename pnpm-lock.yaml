@@ -24,8 +24,8 @@ importers:
         specifier: 18.3.1
         version: 18.3.1(react@18.3.1)
       tldts:
-        specifier: 7.6.2
-        version: 7.6.2
+        specifier: 7.0.32
+        version: 7.0.32
     devDependencies:
       '@adguard/dnr-converter':
         specifier: 2.1.1
@@ -966,10 +966,6 @@ packages:
     resolution: {integrity: sha512-5eDV0tK2NhLAAqBeXDAQ36+EwuStd1HbsSOnGsp+JbExITnExcALLL5M1kTH8gjDYN5QvwmUWimE3GoMZ2A7xQ==}
     hasBin: true
 
-  tldts@7.6.2:
-    resolution: {integrity: sha512-IylRLICacWmPVf5tQIOvKkZzf2Vp8qJT3bAZox+3bWXj5P/pn45PC1a9l86loP7D/ywbSt/h/NnyIoR0fg4utA==}
-    hasBin: true
-
   tough-cookie@6.1.0:
     resolution: {integrity: sha512-FTxc8u8Kl2tz0Lat1u8ksvcy8bwHRyEMawwTWybo51JqaC6O7SvfuhAKg+Ld6VqyIe2QRJBzY9HA7y2WyFRT2w==}
     engines: {node: '>=16'}
@@ -1850,13 +1846,9 @@ snapshots:
     dependencies:
       tldts-core: 7.6.2
 
-  tldts@7.6.2:
-    dependencies:
-      tldts-core: 7.6.2
-
   tough-cookie@6.1.0:
     dependencies:
-      tldts: 7.6.2
+      tldts: 7.0.32
 
   tr46@7.0.0:
     dependencies:
