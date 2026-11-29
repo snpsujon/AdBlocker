@@ -1,7 +1,7 @@
 import {
   FEED_MAX_BYTES,
   canonicalFeedBody,
-  isNetworkRule,
+  feedRuleKind,
   sanitiseRules,
   sha256Hex,
   type FeedFile,
@@ -95,7 +95,9 @@ export function buildOverlay(
   for (const src of sources) {
     const kept: string[] = [];
     for (const rule of src.rules) {
-      if (isNetworkRule(rule)) {
+      // C1: only explicitly admitted kinds pass, even for a feed that skipped validateFeed.
+      const kind = feedRuleKind(rule);
+      if (kind === 'network') {
         if (!includeNetwork) continue;
         if (remaining > 0) {
           remaining--;
@@ -104,8 +106,8 @@ export function buildOverlay(
         } else {
           droppedNetwork++;
         }
-      } else {
-        kept.push(rule);
+      } else if (kind === 'hiding') {
+        kept.push(rule.trim());
       }
     }
     if (kept.length > 0) filters.push(toEngineCustomFilter(src.filterId, kept));

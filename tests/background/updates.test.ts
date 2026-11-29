@@ -372,3 +372,56 @@ describe('planAfterFetch', () => {
     expect(planAfterFetch(old, { changed: false }, false)).toEqual({ issue: old, reapply: false });
   });
 });
+
+describe('buildOverlay keeps only explicit hiding and network rules (C1)', () => {
+  const SNIPPET = 'example.com#$#abort-on-property-read x';
+  // Built directly (not via validateFeed) so the overlay's own filter is exercised.
+  const raw = (rules: string[]): FeedFile => ({
+    schema: 1, version: '0.1.0', generatedAt: 'x', lists: { '2': rules }, hotfixes: rules, sha256: '',
+  });
+  it('drops FF-joined and non-admitted rules from every filter', () => {
+    const o = buildOverlay(raw([
+      `example.com##.ad\f${SNIPPET}`,
+      'example.com##.ad\f@@||*^$document,important',
+      "a.com#%#//scriptlet('set-constant', 'x', '1')",
+      'a.com#%#window.x=1',
+      'a.com##+js(set-constant, x, 1)',
+      '||a.com^$replace=/a/b/',
+      'a.com##^script:has-text(x)',
+      '! comment',
+      '||ok.example^',
+      'ok.com##.ad',
+    ]), [2]);
+    const all = o.filters.map((f) => f.content).join('\n');
+    expect(all).not.toMatch(/[\f\r]|scriptlet|abort|#%#|\+js|replace|\^script|@@|comment/);
+    expect(all).toContain('||ok.example^');
+    expect(all).toContain('ok.com##.ad');
+  });
+  it('validateFeed drops FF-joined rules before they are stored', async () => {
+    const f = await makeFeed({ lists: { '2': [`example.com##.ad\f${SNIPPET}`, '||n1^'] }, hotfixes: [`\f${SNIPPET}`] });
+    const r = await validateFeed(JSON.stringify(f), '0.1.0');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.droppedRules).toBe(2);
+      expect(r.feed.lists['2']).toEqual(['||n1^']);
+      expect(r.feed.hotfixes).toEqual([]);
+    }
+  });
+});
+
+describe('validateFeed with JSON-escaped separators (C1)', () => {
+  it('drops rules whose JSON escapes decode to FF, NUL, VT, LS or PS', async () => {
+    const f = await makeFeed({ lists: { '2': ['a.com##.ad', '||n1^'] }, hotfixes: [] });
+    // JSON.stringify writes FF, NUL and VT as JSON escapes (LS/PS raw); validateFeed decodes them back.
+    const hostile = ['a.com##.ad\u000ca.com#$#abort-on-property-read x', '\u0000a.com##.ad', 'a.com##.ad\u000b', '||x^\u2028', 'a.com##.ad\u2029'];
+    const base = { schema: 1, version: '0.1.0', generatedAt: f.generatedAt, lists: { '2': ['||n1^'] }, hotfixes: [] as string[] };
+    const decoded = hostile;
+    const signed = { ...base, hotfixes: decoded, sha256: await sha256Hex(canonicalFeedBody({ ...base, schema: 1, hotfixes: decoded })) };
+    const r = await validateFeed(JSON.stringify(signed), '0.1.0');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.feed.hotfixes).toEqual([]);
+      expect(r.droppedRules).toBe(hostile.length);
+    }
+  });
+});

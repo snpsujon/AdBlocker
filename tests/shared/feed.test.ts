@@ -1,5 +1,8 @@
 import {
   canonicalFeedBody,
+  ENGINE_LINE_BREAK,
+  FEED_FORBIDDEN_CHARS,
+  feedRuleKind,
   isJsRule,
   isNetworkRule,
   isScriptletRule,
@@ -98,5 +101,66 @@ describe('sha256Hex', () => {
     expect(await sha256Hex('abc')).toBe(
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     );
+  });
+});
+
+// C1: tsurlfilter splits rule text on LF, CR and FF (findNextLineBreakIndex), so a feed line with an
+// embedded FF would reach the trusted user-rules filter as two rules. Every control or line-separator
+// character is rejected outright.
+describe('feed admission rejects control and line-separator characters', () => {
+  const SNIPPET = 'example.com#$#abort-on-property-read x';
+  const smuggled = [
+    `example.com##.ad\f${SNIPPET}`,
+    "example.com##.ad\fexample.com##script:inject(abort-on-property-read.js, x)",
+    'example.com##.ad\fexample.com##^script:has-text(x)',
+    'example.com##.ad\f||evil.example^$replace=/a/b/',
+    'example.com##.ad\f@@||*^$document,important',
+    '||a.example^\fexample.com#%#//scriptlet(\'set-constant\', \'x\', \'1\')',
+    'example.com##.ad\f\f' + SNIPPET,
+    '\fexample.com##.ad',
+    'example.com##.ad\f',
+    '\f',
+  ];
+  const separators: Record<string, string> = {
+    NUL: '\0', TAB: '\t', VT: '\v', FF: '\f', ESC: '\x1b', US: '\x1f', DEL: '\x7f',
+    NEL: '\u0085', C1: '\u009b', LS: '\u2028', PS: '\u2029',
+  };
+
+  it('classifies FF-joined lines as rejected', () => {
+    for (const line of smuggled) expect(feedRuleKind(line), JSON.stringify(line)).toBe('rejected');
+  });
+  it('sanitiseRules drops every FF-joined line', () => {
+    expect(sanitiseRules(smuggled)).toEqual({ rules: [], dropped: smuggled.length });
+  });
+  it('rejects each control / separator character in hiding and network rules, anywhere in the line', () => {
+    for (const [name, ch] of Object.entries(separators)) {
+      for (const line of [`example.com##.ad${ch}${SNIPPET}`, `${ch}example.com##.ad`, `example.com##.ad${ch}`, `||a.example^${ch}`]) {
+        expect(feedRuleKind(line), `${name} in ${JSON.stringify(line)}`).toBe('rejected');
+        expect(sanitiseRules([line]).rules, name).toEqual([]);
+      }
+    }
+  });
+  it('still admits the plain halves', () => {
+    expect(feedRuleKind('example.com##.ad')).toBe('hiding');
+    expect(feedRuleKind('||a.example^')).toBe('network');
+  });
+});
+
+describe('the forbidden set covers every engine line break (C1 regression)', () => {
+  it('every BMP character tsurlfilter splits rules on is forbidden and matched by ENGINE_LINE_BREAK', async () => {
+    const { findNextLineBreakIndex } = await import('@adguard/tsurlfilter');
+    const splitters: number[] = [];
+    for (let c = 0; c <= 0xffff; c++) {
+      if (findNextLineBreakIndex(`a${String.fromCharCode(c)}b`)[0] === 1) splitters.push(c);
+    }
+    expect(splitters).toEqual([0x0a, 0x0c, 0x0d]);
+    for (const c of splitters) {
+      expect(FEED_FORBIDDEN_CHARS.test(String.fromCharCode(c))).toBe(true);
+      expect(ENGINE_LINE_BREAK.test(String.fromCharCode(c))).toBe(true);
+    }
+    expect('a\r\nb'.split(ENGINE_LINE_BREAK)).toEqual(['a', 'b']);
+  });
+  it('rejects a hiding rule that FilterList converts into CSS injection', () => {
+    expect(feedRuleKind('a.com##.x{color:red}')).toBe('rejected');
   });
 });

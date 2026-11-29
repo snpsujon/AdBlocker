@@ -4,7 +4,7 @@ import { FilterList } from '@adguard/tsurlfilter';
 import type { Configuration, TsWebExtension } from '@adguard/tswebextension/mv3';
 import type { Settings } from '../shared/settings';
 import type { EngineIssue, RuleError } from '../shared/types';
-import { feedRuleKind } from '../shared/feed';
+import { ENGINE_LINE_BREAK, feedRuleKind } from '../shared/feed';
 import type { Overlay } from './updates';
 import { fitRulesets, limitIssue, staticRuleBudget, type RuleBudgetSource } from './budget';
 
@@ -77,10 +77,12 @@ export function toEngineCustomFilter(filterId: number, rules: string[]): EngineC
  * tswebextension 7.0.1 feeds custom (remote) filters to the cosmetic engine only when the userScripts API is
  * enabled, so their hiding rules would never apply. Feed hiding rules therefore ride along with the user rules
  * (cosmetic CSS works there); network rules stay in the custom filters (DNR dynamic rules).
+ * User rules are trusted by the engine, so the feed text is split exactly as the engine splits it (CR, LF,
+ * CRLF, FF) and every resulting line is re-classified: only element-hiding rules are appended (C1).
  */
 export function userrulesWithOverlay(customRules: string, overlay: Pick<Overlay, 'filters'> | null): EngineUserrules {
   const hiding = (overlay?.filters ?? []).flatMap((f) =>
-    String(f.content).split('\n').map((l) => l.trim()).filter((l) => feedRuleKind(l) === 'hiding'),
+    String(f.content).split(ENGINE_LINE_BREAK).map((l) => l.trim()).filter((l) => feedRuleKind(l) === 'hiding'),
   );
   return toEngineUserrules(hiding.length > 0 ? `${customRules}\n${hiding.join('\n')}` : customRules);
 }

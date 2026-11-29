@@ -20,6 +20,16 @@ const BODY_MODIFIERS = new Set(['replace', 'jsonprune', 'hls']);
 
 export type FeedRuleKind = 'hiding' | 'network' | 'rejected';
 
+/**
+ * C0 controls (tab included), DEL, C1 controls (NEL included) and the Unicode line/paragraph separators.
+ * tsurlfilter splits rule text on LF, CR and FF (findNextLineBreakIndex), so a feed line carrying one of
+ * them would reach the engine as several rules. Feed rules have no legitimate use for any of these.
+ */
+export const FEED_FORBIDDEN_CHARS = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
+
+/** The line breaks tsurlfilter recognises when it splits rule text: CRLF, LF, CR and FF. */
+export const ENGINE_LINE_BREAK = /\r\n|[\r\n\f]/;
+
 // Classification comes from the agtree parse so counting and admission cannot disagree.
 // Admitted: network rules without $replace, and element-hiding rules (##, #@#, #?#, #@?#).
 // Everything else (JS, scriptlets, HTML filtering, CSS injection incl. :style()/:remove(),
@@ -28,7 +38,7 @@ export type FeedRuleKind = 'hiding' | 'network' | 'rejected';
 // A network "pattern" containing whitespace (e.g. `a.com ##^x`) is really a malformed
 // cosmetic rule the engine might still interpret, so it is rejected.
 export function feedRuleKind(line: string): FeedRuleKind {
-  if (/[\x0d\x0a]/.test(line)) return 'rejected';
+  if (FEED_FORBIDDEN_CHARS.test(line)) return 'rejected';
   const r = line.trim();
   if (r === '' || r.startsWith('!')) return 'rejected';
   let node: ReturnType<typeof RuleParser.parse>;
@@ -67,7 +77,7 @@ export function sanitiseRules(lines: string[]): { rules: string[]; dropped: numb
   const rules: string[] = [];
   let dropped = 0;
   for (const line of lines) {
-    if (/[\r\n]/.test(line)) {
+    if (FEED_FORBIDDEN_CHARS.test(line)) {
       dropped++;
       continue;
     }

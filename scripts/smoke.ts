@@ -60,7 +60,7 @@ const PAGE_HTML = `<!doctype html><html><head><title>smoke</title></head><body>
 <script src="${BLOCKED_URL}"></script><script src="/ok.js"></script></body></html>`;
 
 const FEED_HTML = `<!doctype html><html><head><title>feed</title></head><body>
-<div id="smoke-feed-box" class="smoke-feed-box">ad</div><div id="smoke-hotfix-box" class="smoke-hotfix-box">ad</div><div id="content">content</div></body></html>`;
+<div id="smoke-feed-box" class="smoke-feed-box">ad</div><div id="smoke-hotfix-box" class="smoke-hotfix-box">ad</div><div id="smoke-ff-box" class="smoke-ff-box">ad</div><div id="content">content</div></body></html>`;
 
 /** What the local feed endpoint serves next (set by the feed probe). */
 let feedResponse: { status: number; body: string } = { status: 404, body: '' };
@@ -411,6 +411,8 @@ async function probeFeed(context: BrowserContext, extensionId: string, worker: W
       blocked: failures.get(FEED_BLOCK_URL),
       jsRan: await page.evaluate('window.jsRan'),
       feedFlag: await page.evaluate('window.feedFlag'),
+      ffAd: await display('smoke-ff-box'),
+      ffFlag: await page.evaluate('window.ffFlag'),
     };
     await page.close();
     return state;
@@ -465,6 +467,33 @@ async function probeFeed(context: BrowserContext, extensionId: string, worker: W
   const js = await visit('hostile', true);
   check('[feed] JS and scriptlet rules never run', js.jsRan === undefined && js.feedFlag === undefined, `jsRan=${JSON.stringify(js.jsRan)} feedFlag=${JSON.stringify(js.feedFlag)}`);
   check('[feed] a good fetch clears the earlier issue; legitimate rules still apply', !issues3.some((i) => i.kind === 'updates') && js.feedAd === 'none', `display=${js.feedAd} issues=${JSON.stringify(issues3)}`);
+
+  // 3b. C1: rules joined to a hiding rule by a form feed (a line break to tsurlfilter). Control first: the
+  // snippet as a (trusted) user rule does run on this page, so the negative check below is meaningful.
+  // ABP snippet syntax: the substring checks miss it, FilterList converts it to a scriptlet (the original C1 hole).
+  const FF_SNIPPET = `${FEED_HOST}#$#override-property-read ffFlag true`;
+  const FF_SCRIPTLET = `${FEED_HOST}#%#//scriptlet('set-constant', 'ffFlag', 'true')`;
+  await ext.evaluate(`chrome.runtime.sendMessage(${JSON.stringify({ ns: 'app', type: 'updateSettings', patch: { customRules: FF_SNIPPET } })})`);
+  await ext.waitForTimeout(1500);
+  const ctl = await visit('ff-control', true);
+  check('[feed] control: the payload scriptlet runs as a user rule', ctl.ffFlag === true, `ffFlag=${JSON.stringify(ctl.ffFlag)}`);
+  await ext.evaluate(`chrome.runtime.sendMessage(${JSON.stringify({ ns: 'app', type: 'updateSettings', patch: { customRules: '' } })})`);
+  await ext.waitForTimeout(1500);
+  setFeed(await resign(feed, {
+    hotfixes: [
+      ...feed.hotfixes,
+      `${FEED_HOST}##.smoke-ff-box\f${FF_SNIPPET}`,
+      `${FEED_HOST}##.smoke-ff-box\f${FF_SCRIPTLET}`,
+      `${FEED_HOST}##.smoke-ff-box\f\f${FEED_HOST}##+js(set-constant, ffFlag, true)`,
+      // Before the fix this half reached the user rules as its own rule and allowlisted the feed's block.
+      `${FEED_HOST}##.smoke-ff-box\f@@||feed-block.test^$important`,
+      `\f${FF_SNIPPET}\f`,
+    ],
+  }));
+  const issues3b = await fetchNow();
+  const ff = await visit('form-feed', true);
+  check('[feed] form-feed-joined lines: nothing from them applies, no scriptlet runs', ff.ffFlag === undefined && ff.ffAd !== 'none', `ffFlag=${JSON.stringify(ff.ffFlag)} ffBox=${ff.ffAd}`);
+  check('[feed] form-feed-joined lines: legitimate rules still apply, the smuggled @@ rule does not', ff.feedAd === 'none' && ff.hotfixAd === 'none' && ff.blocked === 'net::ERR_BLOCKED_BY_CLIENT' && !issues3b.some((i) => i.kind === 'updates'), JSON.stringify({ ...ff, issues3b }));
 
   // 4. Updates switched off -> feed rules gone on the next load.
   await ext.evaluate(`chrome.runtime.sendMessage({ ns: 'app', type: 'updateSettings', patch: { ruleUpdatesEnabled: false } })`);

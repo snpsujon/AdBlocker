@@ -188,3 +188,35 @@ test('userrulesWithOverlay appends only feed hiding rules to the user rules (cus
   expect(withFeed.content).not.toContain('#%#');
   expect(userrulesWithOverlay('||mine.example^', null)).toEqual(toEngineUserrules('||mine.example^'));
 });
+
+describe('userrulesWithOverlay never smuggles non-hiding rules into the trusted user rules (C1)', () => {
+  const smuggled = [
+    'example.com##.ad\fexample.com#$#abort-on-property-read x',
+    'example.com##.ad\fexample.com##script:inject(abort-on-property-read.js, x)',
+    'example.com##.ad\fexample.com##^script:has-text(x)',
+    'example.com##.ad\f||evil.example^$replace=/a/b/',
+    'example.com##.ad\f@@||*^$document,important',
+    'example.com##.ad\f\fexample.com#$#abort-on-property-read x',
+    'example.com##.ad\rexample.com#$#abort-on-property-read x',
+    'example.com##.ad\r\nexample.com#$#abort-on-property-read x',
+  ];
+  // Content as the engine stores it: converted by FilterList, which keeps the FF/CR as line breaks.
+  const rawFilter = (rules: string[]) => toEngineCustomFilter(100002, rules);
+
+  test.each(smuggled)('%j keeps only the hiding half', async (line) => {
+    const { userrulesWithOverlay } = await import('../../src/background/engine');
+    const out = userrulesWithOverlay('', { filters: [rawFilter([line])] }).content;
+    expect(out).not.toMatch(/scriptlet|abort|inject|\^script|replace|@@|#\$#/);
+    expect(out).not.toMatch(/[\f\r]/);
+    expect(out.split('\n')).toContain('example.com##.ad');
+  });
+
+  test('every appended line is a hiding rule in the engine\'s own line split', async () => {
+    const { userrulesWithOverlay } = await import('../../src/background/engine');
+    const { feedRuleKind } = await import('../../src/shared/feed');
+    const out = userrulesWithOverlay('||mine.example^', { filters: [rawFilter(smuggled)] }).content;
+    const lines = out.split(/\r\n|[\r\n\f]/).filter((l) => l !== '');
+    expect(lines[0]).toBe('||mine.example^');
+    for (const l of lines.slice(1)) expect(feedRuleKind(l)).toBe('hiding');
+  });
+});
