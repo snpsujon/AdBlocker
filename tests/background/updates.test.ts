@@ -105,18 +105,26 @@ describe('buildOverlay', () => {
     const o1 = buildOverlay(feed, [2], { networkCap: 1 });
     const t1 = (id: number) => o1.filters.find((f) => f.filterId === id)!.content;
     expect(t1(199999)).toContain('||h^');
-    expect(t1(100002)).not.toContain('||n1^');
-    expect(t1(100002)).toContain('a.com##.x');
-    expect(t1(199999)).toContain('h.com##.y');
+    // 100002 has no network rule left within the cap, and hiding rules never ride in custom filters.
+    expect(o1.filters.some((f) => f.filterId === 100002)).toBe(false);
+    expect(o1.hiding).toEqual(['a.com##.x', 'h.com##.y']);
     expect(o1.droppedNetwork).toBe(1);
     expect(o1.networkRules).toBeGreaterThan(0);
   });
   it('includeNetwork:false strips network rules', async () => {
     const o = buildOverlay(await makeFeed(), [2], { includeNetwork: false });
-    const all = o.filters.map((f) => f.content).join('\n');
-    expect(all).not.toContain('||');
-    expect(all).toContain('a.com##.x');
+    expect(o.filters).toEqual([]);
+    expect(o.hiding).toEqual(['a.com##.x', 'h.com##.y']);
     expect(o.droppedNetwork).toBe(0);
+  });
+  it('custom filters carry network rules only; hiding rules go to overlay.hiding (M11)', async () => {
+    const o = buildOverlay(await makeFeed({ lists: { '2': ['a.com##.x'], '19': ['||n2^'] } }), [2, 19]);
+    expect(o.filters.map((f) => f.filterId)).toEqual([100019, 199999]);
+    const all = o.filters.map((f) => f.content).join('\n');
+    expect(all).not.toContain('##');
+    expect(all).toContain('||n2^');
+    expect(all).toContain('||h^');
+    expect(o.hiding).toEqual(['a.com##.x', 'h.com##.y']);
   });
 });
 
@@ -426,10 +434,10 @@ describe('buildOverlay keeps only explicit hiding and network rules (C1)', () =>
       '||ok.example^',
       'ok.com##.ad',
     ]), [2]);
-    const all = o.filters.map((f) => f.content).join('\n');
+    const all = [...o.filters.map((f) => f.content), ...(o.hiding ?? [])].join('\n');
     expect(all).not.toMatch(/[\f\r]|scriptlet|abort|#%#|\+js|replace|\^script|@@|comment/);
-    expect(all).toContain('||ok.example^');
-    expect(all).toContain('ok.com##.ad');
+    expect(o.filters.map((f) => f.content).join('\n')).toContain('||ok.example^');
+    expect(o.hiding).toContain('ok.com##.ad');
   });
   it('validateFeed drops FF-joined rules before they are stored', async () => {
     const f = await makeFeed({ lists: { '2': [`example.com##.ad\f${SNIPPET}`, '||n1^'] }, hotfixes: [`\f${SNIPPET}`] });

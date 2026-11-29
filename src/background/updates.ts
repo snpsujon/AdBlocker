@@ -59,7 +59,13 @@ export async function validateFeed(bodyText: string, expectedVersion: string): P
 }
 
 export interface Overlay {
+  /** Feed network rules only (M11); hiding rules never ride in custom filters. */
   filters: EngineCustomFilter[];
+  /**
+   * Feed element-hiding rules. tswebextension 7.0.1 only applies custom-filter cosmetics with the userScripts
+   * API, so these are appended to the user rules instead (see userrulesWithOverlay).
+   */
+  hiding?: string[];
   droppedNetwork: number;
   /** Network rules kept in `filters` (what a dynamic-limit retry can shed). */
   networkRules: number;
@@ -92,8 +98,10 @@ export function buildOverlay(
   ];
 
   const filters: EngineCustomFilter[] = [];
+  const hidingBySource: string[][] = [];
   for (const src of sources) {
     const kept: string[] = [];
+    const hiding: string[] = [];
     for (const rule of src.rules) {
       // C1: only explicitly admitted kinds pass, even for a feed that skipped validateFeed.
       const kind = feedRuleKind(rule);
@@ -107,14 +115,16 @@ export function buildOverlay(
           droppedNetwork++;
         }
       } else if (kind === 'hiding') {
-        kept.push(rule.trim());
+        hiding.push(rule.trim());
       }
     }
     if (kept.length > 0) filters.push(toEngineCustomFilter(src.filterId, kept));
+    hidingBySource.push(hiding);
   }
   // Hotfixes claim the network cap first but are emitted last (list diffs, then hotfixes).
   filters.sort((a, b) => Number(a.filterId === 199999) - Number(b.filterId === 199999));
-  return { filters, droppedNetwork, networkRules };
+  const [hotfixHiding, ...listHiding] = hidingBySource;
+  return { filters, hiding: [...listHiding.flat(), ...hotfixHiding], droppedNetwork, networkRules };
 }
 
 export interface StoredUpdates {

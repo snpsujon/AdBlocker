@@ -94,6 +94,16 @@ describe('EngineController overlay', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  test('feed hiding rules reach the user rules, never the custom filters (M11)', async () => {
+    const e = fakeEngine();
+    const c = mk(e, async () => ({ filters: [filter()], hiding: ['example.com##.ad'], droppedNetwork: 0, networkRules: 1 }));
+    await c.apply({ ...DEFAULT_SETTINGS, customRules: '||mine.example^' });
+    const cfg = e.start.mock.calls[0][0] as { customFilters: { content: string }[]; userrules: { content: string } };
+    expect(cfg.userrules.content).toContain('example.com##.ad');
+    expect(cfg.userrules.content).toContain('||mine.example^');
+    expect(cfg.customFilters.map((f) => f.content).join('\n')).not.toContain('##');
+  });
+
   test('passes overlay filters to engine.start', async () => {
     const e = fakeEngine();
     const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 0, networkRules: 1 }));
@@ -179,8 +189,7 @@ describe('EngineController overlay', () => {
 
 test('userrulesWithOverlay appends only feed hiding rules to the user rules (custom-filter cosmetics never apply)', async () => {
   const { userrulesWithOverlay } = await import('../../src/background/engine');
-  const filter = toEngineCustomFilter(100002, ['||ads.example^', 'a.com##.x', 'a.com#%#window.x=1', 'b.com#@#.y']);
-  const withFeed = userrulesWithOverlay('||mine.example^', { filters: [filter] });
+  const withFeed = userrulesWithOverlay('||mine.example^', { hiding: ['||ads.example^', 'a.com##.x', 'a.com#%#window.x=1', 'b.com#@#.y'] });
   expect(withFeed.content).toContain('||mine.example^');
   expect(withFeed.content).toContain('a.com##.x');
   expect(withFeed.content).toContain('b.com#@#.y');
@@ -200,21 +209,26 @@ describe('userrulesWithOverlay never smuggles non-hiding rules into the trusted 
     'example.com##.ad\rexample.com#$#abort-on-property-read x',
     'example.com##.ad\r\nexample.com#$#abort-on-property-read x',
   ];
-  // Content as the engine stores it: converted by FilterList, which keeps the FF/CR as line breaks.
-  const rawFilter = (rules: string[]) => toEngineCustomFilter(100002, rules);
+  // Raw (unsanitised) hiding entries: userrulesWithOverlay must not trust its input.
+  const ov = (rules: string[]) => ({ hiding: rules });
 
   test.each(smuggled)('%j keeps only the hiding half', async (line) => {
     const { userrulesWithOverlay } = await import('../../src/background/engine');
-    const out = userrulesWithOverlay('', { filters: [rawFilter([line])] }).content;
+    const out = userrulesWithOverlay('', ov([line])).content;
     expect(out).not.toMatch(/scriptlet|abort|inject|\^script|replace|@@|#\$#/);
     expect(out).not.toMatch(/[\f\r]/);
     expect(out.split('\n')).toContain('example.com##.ad');
   });
 
+  test('classifies after FilterList conversion (a rule converted into CSS injection is dropped)', async () => {
+    const { userrulesWithOverlay } = await import('../../src/background/engine');
+    expect(userrulesWithOverlay('', ov(['a.com##.x{color:red}'])).content).not.toContain('color');
+  });
+
   test('every appended line is a hiding rule in the engine\'s own line split', async () => {
     const { userrulesWithOverlay } = await import('../../src/background/engine');
     const { feedRuleKind } = await import('../../src/shared/feed');
-    const out = userrulesWithOverlay('||mine.example^', { filters: [rawFilter(smuggled)] }).content;
+    const out = userrulesWithOverlay('||mine.example^', ov(smuggled)).content;
     const lines = out.split(/\r\n|[\r\n\f]/).filter((l) => l !== '');
     expect(lines[0]).toBe('||mine.example^');
     for (const l of lines.slice(1)) expect(feedRuleKind(l)).toBe('hiding');

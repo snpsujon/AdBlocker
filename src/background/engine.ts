@@ -77,13 +77,17 @@ export function toEngineCustomFilter(filterId: number, rules: string[]): EngineC
  * tswebextension 7.0.1 feeds custom (remote) filters to the cosmetic engine only when the userScripts API is
  * enabled, so their hiding rules would never apply. Feed hiding rules therefore ride along with the user rules
  * (cosmetic CSS works there); network rules stay in the custom filters (DNR dynamic rules).
- * User rules are trusted by the engine, so the feed text is split exactly as the engine splits it (CR, LF,
- * CRLF, FF) and every resulting line is re-classified: only element-hiding rules are appended (C1).
+ * User rules are trusted by the engine, so the feed rules are first converted exactly as the engine converts
+ * them, the result is split on the engine's own line breaks (CR, LF, CRLF, FF) and every resulting line is
+ * re-classified: only element-hiding rules are appended (C1).
  */
-export function userrulesWithOverlay(customRules: string, overlay: Pick<Overlay, 'filters'> | null): EngineUserrules {
-  const hiding = (overlay?.filters ?? []).flatMap((f) =>
-    String(f.content).split(ENGINE_LINE_BREAK).map((l) => l.trim()).filter((l) => feedRuleKind(l) === 'hiding'),
-  );
+export function userrulesWithOverlay(customRules: string, overlay: Pick<Overlay, 'hiding'> | null): EngineUserrules {
+  const feedHiding = overlay?.hiding ?? [];
+  const hiding = feedHiding.length === 0 ? [] : new FilterList(feedHiding.join('\n'))
+    .getContent()
+    .split(ENGINE_LINE_BREAK)
+    .map((l) => l.trim())
+    .filter((l) => feedRuleKind(l) === 'hiding');
   return toEngineUserrules(hiding.length > 0 ? `${customRules}\n${hiding.join('\n')}` : customRules);
 }
 
