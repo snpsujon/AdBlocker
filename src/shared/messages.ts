@@ -12,6 +12,15 @@ export interface PopupState {
   warnings: string[];
 }
 
+/** `getStatus` response. */
+export interface StatusResponse {
+  issues: EngineIssue[];
+  /** True when this build has a rule-feed URL (background updates possible). */
+  updatesAvailable: boolean;
+  /** Time of the last successful feed fetch that left a feed in use, or null. */
+  rulesUpdatedAt: number | null;
+}
+
 export interface UpdateResult {
   settings: Settings;
   issues: EngineIssue[];
@@ -25,7 +34,7 @@ export type AppRequest =
   | { ns: 'app'; type: 'getSettings' }
   | { ns: 'app'; type: 'updateSettings'; patch: Partial<Omit<Settings, 'version'>> }
   | { ns: 'app'; type: 'openPicker'; tabId: number }
-  | { ns: 'app'; type: 'getStatus' }; // -> { issues: EngineIssue[] }
+  | { ns: 'app'; type: 'getStatus' }; // -> StatusResponse
 
 /** Router failures arrive as `{ error: string }`; this wrapper rethrows them as Errors. */
 export async function sendApp<T>(req: AppRequest): Promise<T> {

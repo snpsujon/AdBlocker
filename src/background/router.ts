@@ -1,4 +1,4 @@
-import type { AppRequest, PopupState, UpdateResult } from '../shared/messages';
+import type { AppRequest, PopupState, StatusResponse, UpdateResult } from '../shared/messages';
 import { getRegistrableDomain } from '../shared/domain';
 import { validateCustomRules } from '../shared/rules';
 import { FILTER_CATALOG } from '../shared/filters';
@@ -23,6 +23,10 @@ export interface RouterDeps {
   /** Shared with the picker so every settings write is serialised. Built from the deps above if omitted. */
   mutator?: SettingsMutator;
   startPicker?: (tabId: number) => Promise<void>;
+  /** True when background rule updates are configured for this build (default false). */
+  updatesAvailable?: boolean;
+  /** Last successful feed update time, or null (default null). */
+  rulesUpdatedAt?: () => Promise<number | null>;
 }
 
 // getMatchedRules is rate-limited by Chrome; query a given tab at most once per window.
@@ -67,8 +71,14 @@ export function createRouter(
     switch (req.type) {
       case 'getSettings':
         return deps.loadSettings();
-      case 'getStatus':
-        return { issues: userVisibleIssues(deps.getIssues()) };
+      case 'getStatus': {
+        const status: StatusResponse = {
+          issues: userVisibleIssues(deps.getIssues()),
+          updatesAvailable: deps.updatesAvailable ?? false,
+          rulesUpdatedAt: (await deps.rulesUpdatedAt?.()) ?? null,
+        };
+        return status;
+      }
       case 'getPopupState': {
         const s = await deps.loadSettings();
         const domain = getRegistrableDomain(req.url);

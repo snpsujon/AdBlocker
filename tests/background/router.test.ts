@@ -80,7 +80,13 @@ test('updateSettings filters list-internal issues and sanitises bad types', asyn
 test('getStatus returns only user-visible issues', async () => {
   const deps = makeDeps({ getIssues: () => [{ kind: 'sessionRules', message: 'a' }, { kind: 'limit', message: 'b' }] });
   const res: any = await createRouter(deps as any)(app({ type: 'getStatus' }), {});
-  expect(res).toEqual({ issues: [{ kind: 'limit', message: 'b' }] });
+  expect(res).toEqual({ issues: [{ kind: 'limit', message: 'b' }], updatesAvailable: false, rulesUpdatedAt: null });
+});
+
+test('getStatus reports update availability and last update time from deps', async () => {
+  const deps = makeDeps({ updatesAvailable: true, rulesUpdatedAt: vi.fn(async () => 1234) });
+  const res: any = await createRouter(deps as any)(app({ type: 'getStatus' }), {});
+  expect(res).toEqual({ issues: [], updatesAvailable: true, rulesUpdatedAt: 1234 });
 });
 
 test('getPopupState on chrome:// url', async () => {

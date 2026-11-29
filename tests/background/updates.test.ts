@@ -1,6 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { canonicalFeedBody, sha256Hex, FEED_MAX_BYTES, type FeedFile } from '../../src/shared/feed';
-import { validateFeed, buildOverlay, RuleUpdater, type StoredUpdates } from '../../src/background/updates';
+import {
+  validateFeed,
+  buildOverlay,
+  RuleUpdater,
+  ensureUpdatesAlarm,
+  resolveFeedBaseUrl,
+  makeFetchText,
+  makeUpdatesOverlay,
+  shouldFetchAfterSettingsChange,
+  planAfterFetch,
+  type StoredUpdates,
+} from '../../src/background/updates';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 
 async function makeFeed(over: Partial<Omit<FeedFile, 'sha256'>> = {}): Promise<FeedFile> {
   const base = {
@@ -226,5 +238,133 @@ describe('RuleUpdater', () => {
     await Promise.all([s.u.fetchNow(), s.u.fetchNow()]);
     expect(s.urls.length).toBe(2);
     expect(s.maxActive()).toBe(1);
+  });
+});
+
+describe('ensureUpdatesAlarm', () => {
+  const mk = (existing: { periodInMinutes?: number } | undefined) => ({
+    get: vi.fn(async () => existing as any),
+    create: vi.fn(async () => {}),
+  });
+  it('creates the alarm when absent', async () => {
+    const a = mk(undefined);
+    await ensureUpdatesAlarm(a as any);
+    expect(a.get).toHaveBeenCalledWith('rule-updates');
+    expect(a.create).toHaveBeenCalledWith('rule-updates', { periodInMinutes: 360 });
+  });
+  it('leaves a 360-minute alarm untouched', async () => {
+    const a = mk({ periodInMinutes: 360 });
+    await ensureUpdatesAlarm(a as any);
+    expect(a.create).not.toHaveBeenCalled();
+  });
+  it('recreates an alarm with the wrong period', async () => {
+    const a = mk({ periodInMinutes: 60 });
+    await ensureUpdatesAlarm(a as any);
+    expect(a.create).toHaveBeenCalledWith('rule-updates', { periodInMinutes: 360 });
+  });
+});
+
+describe('resolveFeedBaseUrl', () => {
+  it('prefers the dev override, falls back to the brand url, trims trailing slashes', () => {
+    expect(resolveFeedBaseUrl('', '')).toBe('');
+    expect(resolveFeedBaseUrl('https://feed.example/', '')).toBe('https://feed.example');
+    expect(resolveFeedBaseUrl('https://feed.example', 'http://localhost:8080//')).toBe('http://localhost:8080');
+    expect(resolveFeedBaseUrl('', 'http://localhost:8080')).toBe('http://localhost:8080');
+    expect(resolveFeedBaseUrl('  ', '')).toBe('');
+  });
+});
+
+describe('makeFetchText', () => {
+  it('fetches with no-store, omitted credentials and returns status + text', async () => {
+    const f = vi.fn(async () => new Response('body', { status: 200 }));
+    const r = await makeFetchText(f as any)('https://x/feed/v1/0.1.0.json');
+    expect(r).toEqual({ status: 200, text: 'body' });
+    expect(f).toHaveBeenCalledWith(
+      'https://x/feed/v1/0.1.0.json',
+      expect.objectContaining({ cache: 'no-store', credentials: 'omit', signal: expect.any(AbortSignal) }),
+    );
+  });
+  it('aborts after the timeout', async () => {
+    const f = vi.fn(
+      (_u: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted')))),
+    );
+    await expect(makeFetchText(f as any, 10)('https://x')).rejects.toThrow('aborted');
+  });
+  it('rejects on network errors', async () => {
+    const f = vi.fn(async () => {
+      throw new TypeError('offline');
+    });
+    await expect(makeFetchText(f as any)('https://x')).rejects.toThrow('offline');
+  });
+});
+
+describe('makeUpdatesOverlay', () => {
+  const issue = { kind: 'updates' as const, message: 'Rule update rejected: x' };
+  const on = { ...DEFAULT_SETTINGS, ruleUpdatesEnabled: true, enabledFilterIds: [2] };
+  it('returns null without an updater or when disabled', async () => {
+    expect(await makeUpdatesOverlay({ updater: null, getIssue: async () => issue })(on, true)).toBeNull();
+    const updater = { current: vi.fn(async () => makeFeed()) };
+    const p = makeUpdatesOverlay({ updater, getIssue: async () => issue });
+    expect(await p({ ...on, ruleUpdatesEnabled: false }, true)).toBeNull();
+    expect(updater.current).not.toHaveBeenCalled();
+  });
+  it('returns null with no feed and no issue', async () => {
+    const p = makeUpdatesOverlay({ updater: { current: async () => null }, getIssue: async () => undefined });
+    expect(await p(on, true)).toBeNull();
+  });
+  it('surfaces the issue with empty filters when there is no feed', async () => {
+    const p = makeUpdatesOverlay({ updater: { current: async () => null }, getIssue: async () => issue });
+    expect(await p(on, true)).toEqual({ filters: [], droppedNetwork: 0, networkRules: 0, issues: [issue] });
+  });
+  it('builds the overlay from the feed for enabled lists and appends the issue', async () => {
+    const feed = await makeFeed();
+    const p = makeUpdatesOverlay({ updater: { current: async () => feed }, getIssue: async () => issue });
+    const o = (await p(on, true))!;
+    const expected = buildOverlay(feed, [2], { includeNetwork: true });
+    expect(o.filters).toEqual(expected.filters);
+    expect(o.networkRules).toBe(expected.networkRules);
+    expect(o.issues).toEqual([issue]);
+    const noIssue = makeUpdatesOverlay({ updater: { current: async () => feed }, getIssue: async () => undefined });
+    const noNet = (await noIssue(on, false))!;
+    expect(noNet.networkRules).toBe(0);
+    expect(noNet.issues).toBeUndefined();
+  });
+});
+
+describe('shouldFetchAfterSettingsChange', () => {
+  const hasFeed = (v: boolean) => vi.fn(async () => v);
+  it('fetches only when updates were just turned on and no feed is stored', async () => {
+    expect(await shouldFetchAfterSettingsChange(false, true, hasFeed(false))).toBe(true);
+    expect(await shouldFetchAfterSettingsChange(false, true, hasFeed(true))).toBe(false);
+    const never = hasFeed(false);
+    expect(await shouldFetchAfterSettingsChange(true, true, never)).toBe(false);
+    expect(await shouldFetchAfterSettingsChange(undefined, true, never)).toBe(false);
+    expect(await shouldFetchAfterSettingsChange(true, false, never)).toBe(false);
+    expect(await shouldFetchAfterSettingsChange(false, false, never)).toBe(false);
+    expect(never).not.toHaveBeenCalled();
+  });
+});
+
+describe('planAfterFetch', () => {
+  const issue = { kind: 'updates' as const, message: 'Rule update rejected: x' };
+  const old = { kind: 'updates' as const, message: 'Rule update rejected: old' };
+  it('re-applies on change, keeping an old issue unless the fetch succeeded', () => {
+    expect(planAfterFetch(undefined, { changed: true }, true)).toEqual({ issue: undefined, reapply: true });
+    expect(planAfterFetch(old, { changed: true }, false)).toEqual({ issue: old, reapply: true });
+  });
+  it('records a new issue and re-applies', () => {
+    expect(planAfterFetch(undefined, { changed: false, issue }, false)).toEqual({ issue, reapply: true });
+    expect(planAfterFetch(old, { changed: false, issue }, false)).toEqual({ issue, reapply: true });
+  });
+  it('does not re-apply when the same issue repeats', () => {
+    expect(planAfterFetch({ ...issue }, { changed: false, issue }, false)).toEqual({ issue, reapply: false });
+  });
+  it('clears the issue after a successful fetch and re-applies to drop it', () => {
+    expect(planAfterFetch(old, { changed: false }, true)).toEqual({ issue: undefined, reapply: true });
+  });
+  it('does nothing on an unchanged fetch with no new issue (e.g. network error)', () => {
+    expect(planAfterFetch(undefined, { changed: false }, true)).toEqual({ issue: undefined, reapply: false });
+    expect(planAfterFetch(old, { changed: false }, false)).toEqual({ issue: old, reapply: false });
   });
 });

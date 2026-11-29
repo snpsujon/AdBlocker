@@ -13,6 +13,8 @@ const WAR_CACHE = 'build-cache/web-accessible-resources';
 
 /** Spike filter for scripts/smoke.ts; only honoured in non-production builds. */
 const DEV_CUSTOM_FILTERS = process.env.DEV_CUSTOM_FILTERS ?? '[]';
+/** Overrides FEED_BASE_URL (src/shared/brand.ts) for local feed testing; never honoured in production builds. */
+const DEV_FEED_BASE_URL = process.env.DEV_FEED_BASE_URL ?? '';
 
 const ENTRIES: Record<string, string> = {
   background: 'src/background/index.ts',
@@ -100,6 +102,7 @@ async function main(): Promise<void> {
     define: {
       'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development'),
       __DEV_CUSTOM_FILTERS__: JSON.stringify(production ? '[]' : DEV_CUSTOM_FILTERS),
+      __DEV_FEED_BASE_URL__: JSON.stringify(production ? '' : DEV_FEED_BASE_URL),
     },
     logLevel: 'warning',
     plugins: [rebrandAssistantPlugin, localScriptRulesPlugin],

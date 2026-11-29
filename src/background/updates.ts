@@ -8,7 +8,7 @@ import {
 } from '../shared/feed';
 import type { EngineIssue } from '../shared/types';
 import { RULESET_PRIORITY } from './budget';
-import { toEngineCustomFilter, type EngineCustomFilter } from './engine';
+import { toEngineCustomFilter, type EngineCustomFilter, type OverlayProvider } from './engine';
 
 export type FeedCheck = { ok: true; feed: FeedFile; droppedRules: number } | { ok: false; reason: string };
 
@@ -143,7 +143,7 @@ function validStored(s: unknown): s is StoredUpdates {
   return typeof f.lists === 'object' && f.lists !== null && !Array.isArray(f.lists) && isStringArray(f.hotfixes);
 }
 
-type FetchResult = { changed: boolean; issue?: EngineIssue };
+export type FetchResult = { changed: boolean; issue?: EngineIssue };
 
 export class RuleUpdater {
   private chain: Promise<unknown> = Promise.resolve();
@@ -210,4 +210,80 @@ export class RuleUpdater {
     await deps.store.set({ ...attempt, feed: check.feed, lastSuccess: deps.now() });
     return { changed: prev.feed?.sha256 !== check.feed.sha256 };
   }
+}
+
+// --- Wiring helpers (used by index.ts; pure so they can be tested) ---------
+
+export const UPDATES_ALARM = 'rule-updates';
+const UPDATES_PERIOD_MINUTES = 360;
+const FETCH_TIMEOUT_MS = 15_000;
+
+/** Create-if-absent; recreate when the period differs (same pattern as ensureStatsAlarm). */
+export async function ensureUpdatesAlarm(alarms: Pick<typeof chrome.alarms, 'get' | 'create'>): Promise<void> {
+  const existing = await alarms.get(UPDATES_ALARM);
+  if (existing?.periodInMinutes === UPDATES_PERIOD_MINUTES) return;
+  await alarms.create(UPDATES_ALARM, { periodInMinutes: UPDATES_PERIOD_MINUTES });
+}
+
+/** The dev override (non-production builds only) wins over the brand URL; trailing slashes trimmed. */
+export function resolveFeedBaseUrl(brandUrl: string, devUrl: string): string {
+  return (devUrl.trim() || brandUrl.trim()).replace(/\/+$/, '');
+}
+
+/** GET with no cache and no cookies, aborted after `timeoutMs` (body read included); network errors reject. */
+export function makeFetchText(
+  fetchImpl: typeof fetch = (...a) => fetch(...a),
+  timeoutMs = FETCH_TIMEOUT_MS,
+): UpdaterDeps['fetchText'] {
+  return async (url) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, { cache: 'no-store', credentials: 'omit', signal: ctrl.signal });
+      return { status: res.status, text: await res.text() };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+/**
+ * Overlay provider for the engine: null when updates are off or unconfigured. U1: the last fetch
+ * issue rides along in `issues`, even with no feed (empty filters) so it still reaches the user.
+ */
+export function makeUpdatesOverlay(deps: {
+  updater: Pick<RuleUpdater, 'current'> | null;
+  getIssue: () => Promise<EngineIssue | undefined>;
+}): OverlayProvider {
+  return async (s, includeNetwork) => {
+    if (!deps.updater || !s.ruleUpdatesEnabled) return null;
+    const [feed, issue] = await Promise.all([deps.updater.current(), deps.getIssue()]);
+    const issues = issue ? { issues: [issue] } : {};
+    if (!feed) return issue ? { filters: [], droppedNetwork: 0, networkRules: 0, ...issues } : null;
+    return { ...buildOverlay(feed, s.enabledFilterIds, { includeNetwork }), ...issues };
+  };
+}
+
+/** Turning updates on (known off -> on) with no stored feed for this version fetches once. */
+export async function shouldFetchAfterSettingsChange(
+  before: boolean | undefined,
+  after: boolean,
+  hasFeed: () => Promise<boolean>,
+): Promise<boolean> {
+  if (before !== false || !after) return false;
+  return !(await hasFeed());
+}
+
+/**
+ * What to do after `fetchNow()`: a new issue replaces the old one; a successful fetch clears it;
+ * otherwise it is kept. Re-apply when the feed changed or the visible issue did.
+ */
+export function planAfterFetch(
+  prevIssue: EngineIssue | undefined,
+  result: FetchResult,
+  succeeded: boolean,
+): { issue: EngineIssue | undefined; reapply: boolean } {
+  const issue = result.issue ?? (succeeded ? undefined : prevIssue);
+  const sameIssue = issue?.kind === prevIssue?.kind && issue?.message === prevIssue?.message;
+  return { issue, reapply: result.changed || !sameIssue };
 }

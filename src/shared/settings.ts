@@ -10,6 +10,8 @@ export interface Settings {
   customRules: string;
   theme: Theme;
   showBadgeCount: boolean;
+  /** Background rule-feed updates; inert when no feed URL is configured. */
+  ruleUpdatesEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -20,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customRules: '',
   theme: 'system',
   showBadgeCount: true,
+  ruleUpdatesEnabled: true,
 };
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
@@ -45,6 +48,8 @@ export function mergeSettings(raw: unknown): Settings {
     customRules: typeof r.customRules === 'string' ? r.customRules : DEFAULT_SETTINGS.customRules,
     theme: THEMES.includes(r.theme as Theme) ? (r.theme as Theme) : DEFAULT_SETTINGS.theme,
     showBadgeCount: typeof r.showBadgeCount === 'boolean' ? r.showBadgeCount : DEFAULT_SETTINGS.showBadgeCount,
+    ruleUpdatesEnabled:
+      typeof r.ruleUpdatesEnabled === 'boolean' ? r.ruleUpdatesEnabled : DEFAULT_SETTINGS.ruleUpdatesEnabled,
   };
 }
 

@@ -4,10 +4,23 @@ import { EngineController, toEngineCustomFilter, type OverlayProvider } from './
 import { StatsTracker, applyBadgeSetting, ensureStatsAlarm, makeIsNonBlockRule } from './stats';
 import { loadSettings, saveSettings } from './storage';
 import { createRouter } from './router';
-import { createSettingsMutator } from './mutator';
+import { createSettingsMutator, type SettingsMutator } from './mutator';
 import { createPicker } from './picker';
 import { isTrustedSender } from './trust';
+import {
+  RuleUpdater,
+  UPDATES_ALARM,
+  ensureUpdatesAlarm,
+  makeFetchText,
+  makeUpdatesOverlay,
+  planAfterFetch,
+  resolveFeedBaseUrl,
+  shouldFetchAfterSettingsChange,
+  type StoredUpdates,
+} from './updates';
+import { FEED_BASE_URL } from '../shared/brand';
 import type { Settings } from '../shared/settings';
+import type { EngineIssue } from '../shared/types';
 import { countsAsBlock, type RuleActionLike } from '../shared/rule-actions';
 import { localScriptRules } from '@build/local-script-rules';
 
@@ -29,6 +42,48 @@ const devOverlay: OverlayProvider | undefined =
         networkRules: 0,
       })
     : undefined;
+
+// --- Rule updates --------------------------------------------------------
+// Inert (no updater, no alarm, no fetch) unless this build has a feed URL. The dev define is '' in production.
+const feedBaseUrl = resolveFeedBaseUrl(
+  FEED_BASE_URL,
+  typeof __DEV_FEED_BASE_URL__ !== 'undefined' ? __DEV_FEED_BASE_URL__ : '',
+);
+const UPDATES_KEY = 'ruleUpdates';
+const updater: RuleUpdater | null =
+  feedBaseUrl === ''
+    ? null
+    : new RuleUpdater({
+        baseUrl: feedBaseUrl,
+        version: chrome.runtime.getManifest().version,
+        now: () => Date.now(),
+        fetchText: makeFetchText(),
+        store: {
+          get: async () => (await chrome.storage.local.get(UPDATES_KEY))[UPDATES_KEY] as StoredUpdates | undefined,
+          set: (v) => chrome.storage.local.set({ [UPDATES_KEY]: v }),
+        },
+      });
+
+// U1: the last fetch issue (cleared by a successful fetch) reaches the user through Overlay.issues.
+// Cached here and mirrored to session storage so a worker restart (bootstrap re-apply) keeps it.
+const UPDATES_ISSUE_KEY = 'ruleUpdatesIssue';
+let fetchIssue: Promise<EngineIssue | undefined> | undefined;
+const getFetchIssue = (): Promise<EngineIssue | undefined> =>
+  (fetchIssue ??= chrome.storage.session
+    .get(UPDATES_ISSUE_KEY)
+    .then((r) => {
+      const i = r[UPDATES_ISSUE_KEY] as Partial<EngineIssue> | undefined;
+      return i?.kind === 'updates' && typeof i.message === 'string' ? { kind: i.kind, message: i.message } : undefined;
+    })
+    .catch(() => undefined));
+const setFetchIssue = async (issue: EngineIssue | undefined): Promise<void> => {
+  fetchIssue = Promise.resolve(issue);
+  await (issue ? chrome.storage.session.set({ [UPDATES_ISSUE_KEY]: issue }) : chrome.storage.session.remove(UPDATES_ISSUE_KEY));
+};
+const updatesOverlay: OverlayProvider | undefined = updater
+  ? makeUpdatesOverlay({ updater, getIssue: getFetchIssue })
+  : undefined;
+
 const controller = new EngineController(engine, {
   counts: () =>
     (ruleCounts ??= fetch(chrome.runtime.getURL('filters/rule-counts.json')).then(
@@ -39,7 +94,7 @@ const controller = new EngineController(engine, {
     }),
   available: () => chrome.declarativeNetRequest.getAvailableStaticRuleCount(),
   enabledRulesetIds: () => chrome.declarativeNetRequest.getEnabledRulesets(),
-}, devOverlay);
+}, devOverlay ?? updatesOverlay); // smoke's dev filters replace the feed overlay
 const handleEngineMessage = engine.getMessageHandler();
 
 // --- Stats ---------------------------------------------------------------
@@ -99,9 +154,24 @@ const applyAndRefresh = async (settings: Settings) => {
   return issues;
 };
 
+/** Fetch the feed (if updates are on), then re-apply through the serialised engine path when anything visible changed. */
+const fetchAndApply = async (): Promise<void> => {
+  if (!updater || !(await loadSettings()).ruleUpdatesEnabled) return;
+  const before = await updater.lastSuccess();
+  const result = await updater.fetchNow();
+  const after = await updater.lastSuccess();
+  const plan = planAfterFetch(await getFetchIssue(), result, after !== null && after !== before);
+  await setFetchIssue(plan.issue);
+  if (plan.reapply) await applyAndRefresh(await loadSettings());
+};
+const runFetch = (why: string) => {
+  fetchAndApply().catch((e: unknown) => console.error(`[updates] ${why} fetch failed:`, e));
+};
+
 // All registered synchronously at top level so events that wake the worker are not lost.
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'stats') void tracker.poll();
+  if (alarm.name === UPDATES_ALARM) runFetch('scheduled');
 });
 chrome.webNavigation.onCommitted.addListener((d) => {
   if (d.frameId === 0) tracker.onNavigate(d.tabId, d.timeStamp).catch((e: unknown) => console.error('[stats] onNavigate failed:', e));
@@ -121,12 +191,31 @@ Object.defineProperties(self, {
 });
 
 // One serialised write path shared by the router and the element picker (no lost updates).
-const mutator = createSettingsMutator({
+const baseMutator = createSettingsMutator({
   loadSettings,
   saveSettings,
   apply: applyAndRefresh,
   afterApply: applyBadgeSetting,
 });
+// Same queue and write path; it only observes the in-queue before/after ruleUpdatesEnabled so that
+// turning updates on with no stored feed fetches once (not on every later settings change).
+const mutator: SettingsMutator = {
+  mutate: async (fn) => {
+    let before: boolean | undefined;
+    const res = await baseMutator.mutate((s) => {
+      before = s.ruleUpdatesEnabled;
+      return fn(s);
+    });
+    if (updater) {
+      shouldFetchAfterSettingsChange(before, res.settings.ruleUpdatesEnabled, async () => (await updater.current()) !== null)
+        .then((go) => {
+          if (go) runFetch('enable');
+        })
+        .catch((e: unknown) => console.error('[updates] enable check failed:', e));
+    }
+    return res;
+  },
+};
 const picker = createPicker({ mutate: mutator.mutate, openAssistant: (tabId) => engine.openAssistant(tabId) });
 
 engine.onAssistantCreateRule.subscribe((rule) => {
@@ -163,6 +252,8 @@ const router = createRouter({
   mutator,
   startPicker: picker.startPicker,
   isTrustedSender: (sender) => isTrustedSender(sender, chrome.runtime.id, chrome.runtime.getURL('')),
+  updatesAvailable: updater !== null,
+  rulesUpdatedAt: async () => (updater ? updater.lastSuccess() : null),
 });
 
 // Registered synchronously at top level so messages that wake the worker are not lost.
@@ -188,5 +279,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 ensureStatsAlarm(chrome.alarms).catch((e: unknown) => console.error('[stats] alarm setup failed:', e));
 loadSettings().then(applyBadgeSetting).catch((e: unknown) => console.error('[stats] badge init failed:', e));
 
+if (updater) ensureUpdatesAlarm(chrome.alarms).catch((e: unknown) => console.error('[updates] alarm setup failed:', e));
+else chrome.alarms.clear(UPDATES_ALARM).catch((e: unknown) => console.error('[updates] alarm clear failed:', e));
+
 bootstrap({ controller: { apply: applyAndRefresh }, loadSettings })
-  .catch((e: unknown) => console.error('[background] bootstrap failed:', e));
+  .catch((e: unknown) => console.error('[background] bootstrap failed:', e))
+  .then(async () => {
+    if (updater && (await loadSettings()).ruleUpdatesEnabled && (await updater.shouldFetchOnBoot())) await fetchAndApply();
+  })
+  .catch((e: unknown) => console.error('[updates] boot fetch failed:', e));

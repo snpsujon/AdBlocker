@@ -17,3 +17,8 @@ test('drops filter ids not in the catalog, dedupes', () => {
 test('non-array enabledFilterIds → defaults', () => {
   expect(mergeSettings({ enabledFilterIds: 'x' }).enabledFilterIds).toEqual(DEFAULT_SETTINGS.enabledFilterIds);
 });
+test('ruleUpdatesEnabled defaults to true, rejects wrong types, keeps false', () => {
+  expect(mergeSettings({}).ruleUpdatesEnabled).toBe(true);
+  expect(mergeSettings({ ruleUpdatesEnabled: 'no' }).ruleUpdatesEnabled).toBe(true);
+  expect(mergeSettings({ ruleUpdatesEnabled: false }).ruleUpdatesEnabled).toBe(false);
+});
