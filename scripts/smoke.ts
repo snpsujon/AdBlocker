@@ -14,11 +14,17 @@
  *  - next to a generated extension holding most of Chrome's shared static-rule pool, lists are
  *    trimmed in priority order and the trim is reported (separate profile).
  *
+ *  - a dev-only spike custom filter (id 100002, baked in by scripts/build.ts) reaches the engine:
+ *    its cosmetic and network rules take effect while its scriptlet is ignored (engine policy) (background rule updates, Task 1).
+ *
+ * `pnpm smoke` first rebuilds dist/ (development mode) with that spike filter included.
+ *
  * The test page is served locally but under a mapped *.test hostname: AdGuard Base disables
  * generic cosmetics on localhost/127.0.0.1 (`@@://127.0.0.1$generichide`).
  * Set SMOKE_VERBOSE=1 to echo all service-worker console output.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -32,6 +38,17 @@ const BLOCKED_URL = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle
 const HIDDEN_CLASS = 'ad-banner-300'; // AdGuard Base: `##.ad-banner-300`
 const FATAL_KINDS = new Set(['staticFilters', 'limit']);
 
+const FEED_HOST = 'smoke-feed.test';
+const FEED_BLOCK_URL = 'https://feed-block.test/x.js';
+const SPIKE_FILTERS = JSON.stringify([{
+  filterId: 100002,
+  rules: [
+    `${FEED_HOST}##.feed-ad`,
+    `${FEED_HOST}#%#//scriptlet('set-constant', 'feedFlag', 'true')`,
+    '||feed-block.test^',
+  ],
+}]);
+
 type Issue = { kind: string; message: string };
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -44,9 +61,13 @@ const PAGE_HTML = `<!doctype html><html><head><title>smoke</title></head><body>
 <div id="ad" class="${HIDDEN_CLASS}">ad</div><div id="content">content</div>
 <script src="${BLOCKED_URL}"></script><script src="/ok.js"></script></body></html>`;
 
+const FEED_HTML = `<!doctype html><html><head><title>feed</title></head><body>
+<div id="feed-ad" class="feed-ad">ad</div><div id="content">content</div></body></html>`;
+
 function startServer(): Promise<Server> {
   const server = createServer((req, res) => {
     if (req.url === '/ok.js') res.writeHead(200, { 'content-type': 'text/javascript' }).end('window.__ok = true;');
+    else if ((req.headers.host ?? '').startsWith(FEED_HOST)) res.writeHead(200, { 'content-type': 'text/html' }).end(FEED_HTML);
     else res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE_HTML);
   });
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r(server)));
@@ -349,7 +370,31 @@ async function probeLocalScriptRule(context: BrowserContext, port: number, rule:
   await page.close();
 }
 
+/** Custom filters (spike filter 100002) delivered to the engine: hiding, scriptlet and network rules all apply. */
+async function probeCustomFilters(context: BrowserContext, port: number): Promise<void> {
+  const page = await context.newPage();
+  const failures = new Map<string, string>();
+  page.on('requestfailed', (r) => failures.set(r.url(), r.failure()?.errorText ?? '?'));
+  await page.goto(`http://${FEED_HOST}:${port}/?custom-filter=1`, { waitUntil: 'load' });
+  let display = '';
+  let flag: unknown;
+  for (let i = 0; i < 40 && display !== 'none'; i++) {
+    display = await page.$eval('#feed-ad', (el) => getComputedStyle(el).display);
+    flag = await page.evaluate('window.feedFlag');
+    if (display !== 'none') await page.waitForTimeout(250);
+  }
+  check('[custom filter] cosmetic rule hides .feed-ad', display === 'none', `display=${display}`);
+  check('[custom filter] feed scriptlet ignored (expected: engine policy, no userScripts API)', flag === undefined, `feedFlag=${JSON.stringify(flag)}`);
+  await page.evaluate(`fetch(${JSON.stringify(FEED_BLOCK_URL)}, { mode: 'no-cors' }).catch(() => undefined)`);
+  await page.waitForTimeout(1000);
+  const blocked = failures.get(FEED_BLOCK_URL);
+  check('[custom filter] network rule blocks feed-block.test', blocked === 'net::ERR_BLOCKED_BY_CLIENT', `failure=${blocked ?? 'none (not blocked)'}`);
+  await page.close();
+}
+
 async function main(): Promise<void> {
+  console.log('Building dist/ with the spike custom filter…');
+  execFileSync('pnpm', ['build'], { stdio: 'inherit', shell: true, env: { ...process.env, DEV_CUSTOM_FILTERS: SPIKE_FILTERS } });
   const server = await startServer();
   const port = (server.address() as AddressInfo).port;
   const origin = `http://${HOST}:${port}`;
@@ -364,7 +409,7 @@ async function main(): Promise<void> {
     args: [
       `--disable-extensions-except=${DIST}`,
       `--load-extension=${DIST}`,
-      `--host-resolver-rules=MAP ${HOST} 127.0.0.1${localRule ? `, MAP ${localRule.host} 127.0.0.1` : ''}`,
+      `--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP ${FEED_HOST} 127.0.0.1${localRule ? `, MAP ${localRule.host} 127.0.0.1` : ''}`,
     ],
   });
   context.on('serviceworker', (w) => watchWorker(w, workerErrors));
@@ -417,6 +462,7 @@ async function main(): Promise<void> {
     await probeOptions(context, extensionId, origin);
     await probePicker(context, extensionId, origin);
     await probeLocalScriptRule(context, port, localRule);
+    await probeCustomFilters(context, port);
 
     const unexpected = workerErrors.filter((e) => !e.startsWith('[engine] '));
     check('no unexpected service worker console errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 2000));

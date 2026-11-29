@@ -1,4 +1,4 @@
-import { buildEngineConfig, summarizeResult, toEngineUserrules } from '../../src/background/engine';
+import { buildEngineConfig, summarizeResult, toEngineCustomFilter, toEngineUserrules } from '../../src/background/engine';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 
 const ur = { content: '', conversionData: {} };
@@ -49,4 +49,27 @@ test('toEngineUserrules converts raw text into engine content + conversion data'
   expect(u.content).toContain('example.com##.banner');
   expect(u.conversionData).toHaveProperty('originals');
   expect(u.conversionData).toHaveProperty('conversions');
+});
+
+test('summarizeResult keeps cspRules issues but logs them below error level', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    const issues = summarizeResult({ cspRules: { errors: [new Error('csp unresolvable')] } });
+    expect(issues).toEqual([{ kind: 'cspRules', message: 'csp unresolvable' }]);
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledOnce();
+  } finally {
+    error.mockRestore();
+    info.mockRestore();
+  }
+});
+
+test('buildEngineConfig passes custom filters through to the engine configuration', () => {
+  const cf = toEngineCustomFilter(100002, ['example.org##.ad']);
+  const c = buildEngineConfig(DEFAULT_SETTINGS, ur, [cf]);
+  expect(c.customFilters).toHaveLength(1);
+  expect(c.customFilters[0]).toMatchObject({ filterId: 100002, trusted: false });
+  expect(c.customFilters[0].content.length).toBeGreaterThan(0);
+  expect(buildEngineConfig(DEFAULT_SETTINGS, ur).customFilters).toEqual([]);
 });

@@ -10,6 +10,9 @@ const DIST = 'dist';
 const FILTERS_CACHE = 'build-cache/filters';
 const WAR_CACHE = 'build-cache/web-accessible-resources';
 
+/** Spike filter for scripts/smoke.ts; only honoured in non-production builds. */
+const DEV_CUSTOM_FILTERS = process.env.DEV_CUSTOM_FILTERS ?? '[]';
+
 const ENTRIES: Record<string, string> = {
   background: 'src/background/index.ts',
   'content-script': 'src/content/content-script.ts',
@@ -93,7 +96,10 @@ async function main(): Promise<void> {
     format: 'iife',
     target: 'chrome121',
     minify: production,
-    define: { 'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development') },
+    define: {
+      'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development'),
+      __DEV_CUSTOM_FILTERS__: JSON.stringify(production ? '[]' : DEV_CUSTOM_FILTERS),
+    },
     logLevel: 'warning',
     plugins: [rebrandAssistantPlugin, localScriptRulesPlugin],
   });

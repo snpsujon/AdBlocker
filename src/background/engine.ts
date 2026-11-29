@@ -9,6 +9,7 @@ import { fitRulesets, limitIssue, staticRuleBudget, type RuleBudgetSource } from
 export type { EngineIssue, RuleError };
 
 export type EngineUserrules = { content: string; conversionData: unknown };
+export type EngineCustomFilter = { filterId: number; content: string; conversionData: unknown; trusted: false };
 
 type EngineLike = Pick<
   TsWebExtension,
@@ -18,10 +19,14 @@ type EngineLike = Pick<
 // LogLevel is a string enum in @adguard/logger (not a direct dependency); 'error' is its Error member.
 const LOG_LEVEL_ERROR = 'error' as NonNullable<Configuration['logLevel']>;
 
-export function buildEngineConfig(s: Settings, userrules: EngineUserrules): Configuration {
+export function buildEngineConfig(
+  s: Settings,
+  userrules: EngineUserrules,
+  customFilters: EngineCustomFilter[] = [],
+): Configuration {
   return {
     staticFiltersIds: [...s.enabledFilterIds],
-    customFilters: [],
+    customFilters: customFilters as Configuration['customFilters'],
     allowlist: [...s.allowlist],
     trustedDomains: [],
     userrules: userrules as Configuration['userrules'],
@@ -58,6 +63,18 @@ export function buildEngineConfig(s: Settings, userrules: EngineUserrules): Conf
 export function toEngineUserrules(raw: string): EngineUserrules {
   const list = new FilterList(raw);
   return { content: list.getContent(), conversionData: list.getConversionData() };
+}
+
+/** Converts one custom filter's rule lines into the engine's custom-filter form (never trusted). */
+export function toEngineCustomFilter(filterId: number, rules: string[]): EngineCustomFilter {
+  const list = new FilterList(rules.join('\n'));
+  return { filterId, content: list.getContent(), conversionData: list.getConversionData(), trusted: false };
+}
+
+function devCustomFilters(): EngineCustomFilter[] {
+  if (typeof __DEV_CUSTOM_FILTERS__ === 'undefined') return [];
+  const parsed = JSON.parse(__DEV_CUSTOM_FILTERS__) as { filterId: number; rules: string[] }[];
+  return parsed.map((f) => toEngineCustomFilter(f.filterId, f.rules));
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -141,7 +158,7 @@ export class EngineController {
   private async run(requested: Settings): Promise<EngineIssue[]> {
     try {
       const { settings: s, issues: budgetIssues } = await this.fitToBudget(requested);
-      const config = buildEngineConfig(s, toEngineUserrules(s.customRules));
+      const config = buildEngineConfig(s, toEngineUserrules(s.customRules), devCustomFilters());
       let result: unknown;
       if (!this.started) {
         if (!this.storageReady) {
