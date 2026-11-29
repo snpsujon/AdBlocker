@@ -1,3 +1,4 @@
+import { RuleParser } from '@adguard/agtree';
 import { validateCustomRules } from './rules';
 
 export interface FeedFile {
@@ -11,36 +12,41 @@ export interface FeedFile {
 
 export const FEED_MAX_BYTES = 2 * 1024 * 1024;
 
-// Cosmetic separators: ##, #@#, #?#, #$#, #@$#, #%#, #@%#, #$?#, and HTML filtering $$.
-// Anchored to the domain prefix (no `$`, `#` or whitespace) so separators inside network options don't match.
-const COSMETIC = /^[^#$\s]*(#@?[$%?]{0,2}#\^?|\$@?\$)/;
-const REPLACE = /[$,]replace=/i;
 const SCRIPTLET = /#@?%#\/\/scriptlet\(|#@?#\+js\(/;
 const RAW_JS = /#@?%#(?!\/\/scriptlet\()/;
 
-export function isNetworkRule(rule: string): boolean {
-  const r = rule.trim();
-  if (r === '' || r.startsWith('!')) return false;
-  return !COSMETIC.test(r);
-}
-
 export type FeedRuleKind = 'hiding' | 'network' | 'rejected';
 
-// The feed admits element-hiding and network rules only. Everything else
-// (JS, scriptlets, HTML filtering, CSS injection, $replace) is rejected.
+// Classification comes from the agtree parse so counting and admission cannot disagree.
+// Admitted: network rules without $replace, and element-hiding rules (##, #@#, #?#, #@?#).
+// Everything else (JS, scriptlets, HTML filtering, CSS injection incl. :style()/:remove(),
+// comments, unparsable) is rejected. Fails closed: agtree reads a regex option such as
+// `$removeparam=/#%#/` as a JS rule, so that rule is rejected.
+// A network "pattern" containing whitespace (e.g. `a.com ##^x`) is really a malformed
+// cosmetic rule the engine might still interpret, so it is rejected.
 export function feedRuleKind(line: string): FeedRuleKind {
-  if (/[\r\n]/.test(line)) return 'rejected';
+  if (/[\x0d\x0a]/.test(line)) return 'rejected';
   const r = line.trim();
   if (r === '' || r.startsWith('!')) return 'rejected';
-  const m = COSMETIC.exec(r);
-  if (m) {
-    const sep = m[1];
-    if (sep !== '##' && sep !== '#@#' && sep !== '#?#' && sep !== '#@?#') return 'rejected';
-    if (/^(?:#@?[?]?#)\+js\(/.test(r.slice(m[0].length - sep.length))) return 'rejected';
-    return 'hiding';
+  let node: ReturnType<typeof RuleParser.parse>;
+  try {
+    node = RuleParser.parse(r);
+  } catch {
+    return 'rejected';
   }
-  if (REPLACE.test(r)) return 'rejected';
-  return 'network';
+  if (node.type === 'NetworkRule') {
+    if (/\s/.test(node.pattern.value)) return 'rejected';
+    const hasReplace = node.modifiers?.children.some((m) => m.name.value === 'replace');
+    return hasReplace ? 'rejected' : 'network';
+  }
+  if (node.type === 'ElementHidingRule') {
+    return /:(?:style|remove)\(/.test(r) ? 'rejected' : 'hiding';
+  }
+  return 'rejected';
+}
+
+export function isNetworkRule(rule: string): boolean {
+  return feedRuleKind(rule) === 'network';
 }
 
 export function isJsRule(rule: string): boolean {

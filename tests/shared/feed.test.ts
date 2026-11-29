@@ -23,7 +23,9 @@ describe('isNetworkRule', () => {
 
 describe('isNetworkRule options', () => {
   it('ignores separators inside options', () => {
-    expect(isNetworkRule('||a.com^$removeparam=/#%#/')).toBe(true);
+    expect(isNetworkRule('||a.com^$removeparam=/x/')).toBe(true);
+    // agtree misreads a regex option containing #%# as a JS rule: rejected (fails closed).
+    expect(isNetworkRule('||a.com^$removeparam=/#%#/')).toBe(false);
     expect(isNetworkRule('||a.com^$domain=x.com')).toBe(true);
   });
 });
@@ -32,7 +34,8 @@ describe('feed admission', () => {
   it('drops disallowed kinds', () => {
     const bad = ['a.com##^script', 'a.com#@#^script', 'a.com$$script', 'a.com$@$script',
       'a.com#$#body{x:y}', 'a.com#@$#body{x:y}', 'a.com#$?#body{x:y}', 'a.com#@$?#body{x:y}',
-      '||a.com^$replace=/a/b/', 'a.com##+js(x)', 'a.com\n##.ad'];
+      '||a.com^$replace=/a/b/', 'a.com##+js(x)', 'a.com ##^script', 'a.com #$#body{x:y}', 'a.com\t#@$#x{}',
+      'a.com#?#div:style(color:red)', 'a.com#?#div:remove()', 'a.com##.ad:remove()', 'a.com\n##.ad'];
     const r = sanitiseRules(bad);
     expect(r.rules).toEqual([]);
     expect(r.dropped).toBe(bad.length);
