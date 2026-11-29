@@ -10,6 +10,7 @@ import {
   makeUpdatesOverlay,
   shouldFetchAfterSettingsChange,
   planAfterFetch,
+  FeedTooLargeError,
   type StoredUpdates,
 } from '../../src/background/updates';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings';
@@ -159,7 +160,8 @@ describe('RuleUpdater', () => {
   it('version mismatch resets lastSuccess and refetches on boot', async () => {
     const f = await makeFeed();
     const s = setup(
-      { version: '0.0.9', feed: f, lastAttempt: T - 2 * H, lastSuccess: T - H },
+      // M6: a fresh attempt under the old version must not hold back the boot fetch after an update.
+      { version: '0.0.9', feed: f, lastAttempt: T - 60_000, lastSuccess: T - H },
       { status: 200, text: JSON.stringify(f) },
     );
     expect(await s.u.shouldFetchOnBoot()).toBe(true);
@@ -215,6 +217,14 @@ describe('RuleUpdater', () => {
     expect(s.get()!.lastSuccess).toBe(T);
     expect((await s.u.fetchNow()).changed).toBe(false);
     expect(await s.u.lastSuccess()).toBe(T);
+  });
+  it('an oversized response records the attempt, keeps the feed and reports an issue (M5)', async () => {
+    const f = await makeFeed();
+    const s = setup({ version: '0.1.0', feed: f, lastAttempt: 0, lastSuccess: 1 }, new FeedTooLargeError());
+    const r = await s.u.fetchNow();
+    expect(r).toEqual({ changed: false, issue: { kind: 'updates', message: 'Rule update rejected: feed too large' } });
+    expect(s.get()!.feed).toEqual(f);
+    expect(s.get()!.lastAttempt).toBe(T);
   });
   it('network error records attempt, no issue, no change', async () => {
     const s = setup(undefined, new Error('offline'));
@@ -291,6 +301,30 @@ describe('makeFetchText', () => {
         new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted')))),
     );
     await expect(makeFetchText(f as any, 10)('https://x')).rejects.toThrow('aborted');
+  });
+  it('rejects early on a declared content-length over the cap, without reading the body (M5)', async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(10)); } });
+    const f = vi.fn(async () => new Response(body, { status: 200, headers: { 'content-length': String(FEED_MAX_BYTES + 1) } }));
+    await expect(makeFetchText(f as any)('https://x')).rejects.toBeInstanceOf(FeedTooLargeError);
+    expect(pulled).toBeLessThanOrEqual(1);
+  });
+  it('stops reading once the body passes the cap (M5)', async () => {
+    let sent = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) { sent += 64; c.enqueue(new Uint8Array(64)); },
+      cancel() { cancelled = true; },
+    });
+    const f = vi.fn(async () => new Response(body, { status: 200 }));
+    await expect(makeFetchText(f as any, 15_000, 100)('https://x')).rejects.toBeInstanceOf(FeedTooLargeError);
+    expect(sent).toBeLessThanOrEqual(192);
+    expect(cancelled).toBe(true);
+  });
+  it('reads a body at the cap in full (multi-byte text intact)', async () => {
+    const text = 'é'.repeat(50); // 100 bytes
+    const f = vi.fn(async () => new Response(text, { status: 200 }));
+    expect(await makeFetchText(f as any, 15_000, 100)('https://x')).toEqual({ status: 200, text });
   });
   it('rejects on network errors', async () => {
     const f = vi.fn(async () => {

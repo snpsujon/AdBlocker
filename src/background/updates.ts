@@ -158,7 +158,8 @@ export class RuleUpdater {
     const v = this.deps.version;
     if (!s) return { version: v, feed: null, lastAttempt: 0, lastSuccess: 0 };
     if (!validStored(s)) return { version: v, feed: null, lastAttempt: 0, lastSuccess: 0 };
-    if (s.version !== v) return { version: v, feed: null, lastAttempt: s.lastAttempt, lastSuccess: 0 };
+    // M6: a new extension version starts fresh, so the boot fetch runs right after an update.
+    if (s.version !== v) return { version: v, feed: null, lastAttempt: 0, lastSuccess: 0 };
     return s;
   }
 
@@ -193,8 +194,11 @@ export class RuleUpdater {
     let res: { status: number; text: string };
     try {
       res = await deps.fetchText(`${deps.baseUrl}/feed/v1/${deps.version}.json`);
-    } catch {
+    } catch (e) {
       await deps.store.set(attempt);
+      if (e instanceof FeedTooLargeError) {
+        return { changed: false, issue: { kind: 'updates', message: 'Rule update rejected: feed too large' } };
+      }
       return { changed: false };
     }
     if (res.status === 404) {
@@ -233,17 +237,64 @@ export function resolveFeedBaseUrl(brandUrl: string, devUrl: string): string {
   return (devUrl.trim() || brandUrl.trim()).replace(/\/+$/, '');
 }
 
-/** GET with no cache and no cookies, aborted after `timeoutMs` (body read included); network errors reject. */
+/** Thrown by fetchText when a response is (or declares itself) larger than the feed cap. */
+export class FeedTooLargeError extends Error {
+  constructor() {
+    super('feed too large');
+    this.name = 'FeedTooLargeError';
+  }
+}
+
+/** Reads at most `maxBytes` of the body; past that, cancels the stream and throws FeedTooLargeError. */
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    if (new TextEncoder().encode(text).length > maxBytes) throw new FeedTooLargeError();
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new FeedTooLargeError();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * GET with no cache and no cookies, aborted after `timeoutMs` (body read included); network errors reject.
+ * M5: a declared content-length over `maxBytes` rejects before the body is read, and reading stops (and
+ * rejects) as soon as the body passes `maxBytes`.
+ */
 export function makeFetchText(
   fetchImpl: typeof fetch = (...a) => fetch(...a),
   timeoutMs = FETCH_TIMEOUT_MS,
+  maxBytes = FEED_MAX_BYTES,
 ): UpdaterDeps['fetchText'] {
   return async (url) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetchImpl(url, { cache: 'no-store', credentials: 'omit', signal: ctrl.signal });
-      return { status: res.status, text: await res.text() };
+      const declared = Number(res.headers.get('content-length') ?? '');
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        ctrl.abort();
+        throw new FeedTooLargeError();
+      }
+      return { status: res.status, text: await readCapped(res, maxBytes) };
     } finally {
       clearTimeout(timer);
     }
