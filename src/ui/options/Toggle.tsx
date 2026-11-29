@@ -8,7 +8,10 @@ interface Props {
   onChange: (next: boolean) => void;
 }
 
-/** A labelled on/off switch row. */
+/**
+ * A labelled on/off switch row. While disabled (a save is in flight) the switch stays focusable
+ * (aria-disabled, clicks ignored) so keyboard users don't lose their place (T9).
+ */
 export function Toggle({ label, description, checked, disabled, onChange }: Props) {
   const id = useId();
   return (
@@ -22,9 +25,12 @@ export function Toggle({ label, description, checked, disabled, onChange }: Prop
         role="switch"
         aria-checked={checked}
         aria-labelledby={id}
+        aria-disabled={disabled ? true : undefined}
         className="tswitch"
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
+        onClick={() => {
+          if (disabled) return;
+          onChange(!checked);
+        }}
       >
         <span className="tswitch-knob" />
       </button>

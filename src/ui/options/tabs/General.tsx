@@ -27,8 +27,9 @@ export function General({ settings, busy, save }: TabProps) {
             id="theme"
             className="select"
             value={settings.theme}
-            disabled={busy}
+            aria-disabled={busy ? true : undefined}
             onChange={(e) => {
+              if (busy) return; // T9: stays focusable while a save is in flight
               const theme = e.target.value as Theme;
               applyTheme(theme);
               void save({ theme });

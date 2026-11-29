@@ -52,7 +52,7 @@ Single-purpose statement: blocks ads, trackers, cookie banners and distractions 
 ## Known limitations
 
 - Right after the background service worker wakes from idle, the first page loaded gets network blocking but no generic cosmetic hiding (engine behaviour). The next load is fine.
-- If another content blocker uses most of Chrome's shared static-rule space, lower-priority lists (Tracking first, then Distractions, Security; Ads last) are turned off for as long as needed; the popup and the settings banner say which.
+- If another content blocker uses most of Chrome's shared static-rule space, lower-priority lists (regional first, then Tracking, Distractions, Security; Ads last) are turned off for as long as needed; the popup and the settings banner say which.
 - `cspRules` warnings from AdGuard's own filter lists in the service worker console are expected.
 - The bundle is large (about 124 MB unzipped, mostly converted filter rulesets).
 

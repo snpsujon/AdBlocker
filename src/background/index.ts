@@ -6,6 +6,7 @@ import { loadSettings, saveSettings } from './storage';
 import { createRouter } from './router';
 import { createSettingsMutator } from './mutator';
 import { createPicker } from './picker';
+import { isTrustedSender } from './trust';
 import type { Settings } from '../shared/settings';
 import { countsAsBlock, type RuleActionLike } from '../shared/rule-actions';
 import { localScriptRules } from '@build/local-script-rules';
@@ -124,8 +125,12 @@ engine.onAssistantCreateRule.subscribe((rule) => {
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({ id: 'block-element', title: 'Block this element', contexts: ['all'] }, () => {
-    if (chrome.runtime.lastError) console.error('[picker] context menu failed:', chrome.runtime.lastError.message);
+  // T10: clear first so an update/reload never hits "duplicate id".
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) console.error('[picker] context menu reset failed:', chrome.runtime.lastError.message);
+    chrome.contextMenus.create({ id: 'block-element', title: 'Block this element', contexts: ['all'] }, () => {
+      if (chrome.runtime.lastError) console.error('[picker] context menu failed:', chrome.runtime.lastError.message);
+    });
   });
 });
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -146,7 +151,7 @@ const router = createRouter({
   applyBadge: applyBadgeSetting,
   mutator,
   startPicker: picker.startPicker,
-  isTrustedSender: (sender) => sender.id === chrome.runtime.id && !!sender.url?.startsWith(chrome.runtime.getURL('')),
+  isTrustedSender: (sender) => isTrustedSender(sender, chrome.runtime.id, chrome.runtime.getURL('')),
 });
 
 // Registered synchronously at top level so messages that wake the worker are not lost.
