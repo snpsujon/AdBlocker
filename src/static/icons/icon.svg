@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="128" height="128">
+  <!-- Mark: a vermilion tile with the ad struck out. Drawn on a 16px grid so the bar is a whole 4px at 16x16. -->
+  <rect width="16" height="16" rx="3.5" fill="#D9431E"/>
+  <rect x="3" y="6" width="10" height="4" fill="#F3EFE6"/>
+</svg>
