@@ -26,6 +26,7 @@ const devOverlay: OverlayProvider | undefined =
           toEngineCustomFilter(f.filterId, f.rules),
         ),
         droppedNetwork: 0,
+        networkRules: 0,
       })
     : undefined;
 const controller = new EngineController(engine, {

@@ -190,20 +190,23 @@ export class EngineController {
       const userrules = toEngineUserrules(s.customRules);
       let { overlay, issues: overlayIssues } = await this.loadOverlay(s, true);
       let result = await this.applyConfig(buildEngineConfig(s, userrules, overlay?.filters ?? []));
+      const firstOverlay = overlay;
+      let firstIssues: EngineIssue[] = [];
       let skipped = (overlay?.droppedNetwork ?? 0) > 0;
       // Retry once, without the feed's network rules, when they pushed the dynamic budget over.
-      if (hitDynamicLimit(result) && overlay && overlay.filters.length > 0) {
+      if (hitDynamicLimit(result) && overlay && overlay.networkRules > 0) {
         console.error('[engine] dynamic rule limit hit with the update overlay; retrying without feed network rules');
         const retry = await this.loadOverlay(s, false);
         overlayIssues = [...overlayIssues, ...retry.issues];
-        overlay = retry.overlay ?? { filters: [], droppedNetwork: 0 };
+        overlay = retry.overlay ?? { filters: [], droppedNetwork: 0, networkRules: 0 };
+        firstIssues = firstOverlay?.issues ?? [];
         result = await this.applyConfig(buildEngineConfig(s, userrules, overlay.filters));
         skipped = true;
       }
       const engineIssues = summarizeResult(result);
       const issues: EngineIssue[] = [...budgetIssues, ...engineIssues];
       if (skipped) issues.push({ kind: 'updates', message: UPDATES_SKIPPED });
-      issues.push(...overlayIssues, ...(overlay?.issues ?? []));
+      issues.push(...overlayIssues, ...firstIssues, ...(overlay?.issues ?? []));
       this.issues = issues;
       return this.issues;
     } catch (e) {

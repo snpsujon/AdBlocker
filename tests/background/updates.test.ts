@@ -79,6 +79,7 @@ describe('buildOverlay', () => {
     expect(o.filters.map((f) => f.filterId)).toEqual([100002, 199999]);
     expect(o.filters.every((f) => f.trusted === false)).toBe(true);
     expect(o.droppedNetwork).toBe(0);
+    expect(typeof o.networkRules).toBe('number');
   });
   it('caps network rules, hotfixes first; hiding always kept', async () => {
     const feed = await makeFeed();
@@ -95,6 +96,7 @@ describe('buildOverlay', () => {
     expect(t1(100002)).toContain('a.com##.x');
     expect(t1(199999)).toContain('h.com##.y');
     expect(o1.droppedNetwork).toBe(1);
+    expect(o1.networkRules).toBeGreaterThan(0);
   });
   it('includeNetwork:false strips network rules', async () => {
     const o = buildOverlay(await makeFeed(), [2], { includeNetwork: false });

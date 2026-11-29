@@ -61,6 +61,8 @@ export async function validateFeed(bodyText: string, expectedVersion: string): P
 export interface Overlay {
   filters: EngineCustomFilter[];
   droppedNetwork: number;
+  /** Network rules kept in `filters` (what a dynamic-limit retry can shed). */
+  networkRules: number;
   issues?: EngineIssue[];
 }
 
@@ -74,6 +76,7 @@ export function buildOverlay(
   const includeNetwork = opts.includeNetwork ?? true;
   let remaining = opts.networkCap ?? DEFAULT_NETWORK_CAP;
   let droppedNetwork = 0;
+  let networkRules = 0;
 
   const rank = (id: number): number => {
     const i = RULESET_PRIORITY.indexOf(id);
@@ -96,6 +99,7 @@ export function buildOverlay(
         if (!includeNetwork) continue;
         if (remaining > 0) {
           remaining--;
+          networkRules++;
           kept.push(rule);
         } else {
           droppedNetwork++;
@@ -108,7 +112,7 @@ export function buildOverlay(
   }
   // Hotfixes claim the network cap first but are emitted last (list diffs, then hotfixes).
   filters.sort((a, b) => Number(a.filterId === 199999) - Number(b.filterId === 199999));
-  return { filters, droppedNetwork };
+  return { filters, droppedNetwork, networkRules };
 }
 
 export interface StoredUpdates {

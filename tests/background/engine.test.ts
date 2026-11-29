@@ -96,7 +96,7 @@ describe('EngineController overlay', () => {
 
   test('passes overlay filters to engine.start', async () => {
     const e = fakeEngine();
-    const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 0 }));
+    const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 0, networkRules: 1 }));
     await c.apply(DEFAULT_SETTINGS);
     expect((e.start.mock.calls[0][0] as { customFilters: unknown[] }).customFilters).toHaveLength(1);
   });
@@ -106,6 +106,7 @@ describe('EngineController overlay', () => {
     const provider = vi.fn(async (_s: unknown, includeNetwork: boolean) => ({
       filters: includeNetwork ? [filter()] : [],
       droppedNetwork: 0,
+      networkRules: includeNetwork ? 1 : 0,
     }));
     const c = mk(e, provider);
     await c.apply(DEFAULT_SETTINGS); // start
@@ -119,7 +120,7 @@ describe('EngineController overlay', () => {
 
   test('does not retry when the overlay contributed no network rules', async () => {
     const e = fakeEngine([{ dynamicRules: { limitations: [new Error('MAX')] } }]);
-    const provider = vi.fn(async () => ({ filters: [], droppedNetwork: 0 }));
+    const provider = vi.fn(async () => ({ filters: [], droppedNetwork: 0, networkRules: 0 }));
     const c = mk(e, provider);
     await c.apply(DEFAULT_SETTINGS);
     const issues = await c.apply(DEFAULT_SETTINGS);
@@ -129,7 +130,7 @@ describe('EngineController overlay', () => {
 
   test('reports a capped overlay without retrying', async () => {
     const e = fakeEngine();
-    const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 3 }));
+    const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 3, networkRules: 1 }));
     const issues = await c.apply(DEFAULT_SETTINGS);
     expect(issues).toContainEqual({ kind: 'updates', message: SKIPPED });
     expect(e.start).toHaveBeenCalledTimes(1);
@@ -145,7 +146,33 @@ describe('EngineController overlay', () => {
 
   test('appends overlay issues to the result', async () => {
     const e = fakeEngine();
-    const c = mk(e, async () => ({ filters: [], droppedNetwork: 0, issues: [{ kind: 'updates', message: 'fetch failed' }] }));
+    const c = mk(e, async () => ({ filters: [], droppedNetwork: 0, networkRules: 0, issues: [{ kind: 'updates', message: 'fetch failed' }] }));
     expect(await c.apply(DEFAULT_SETTINGS)).toContainEqual({ kind: 'updates', message: 'fetch failed' });
+  });
+
+  test('hiding-only overlay with an unrelated dynamic limit does not retry', async () => {
+    const e = fakeEngine([{ dynamicRules: { limitations: [new Error('MAX')] } }]);
+    const c = mk(e, async () => ({ filters: [toEngineCustomFilter(100001, ['example.com##.ad'])], droppedNetwork: 0, networkRules: 0 }));
+    await c.apply(DEFAULT_SETTINGS);
+    const issues = await c.apply(DEFAULT_SETTINGS);
+    expect(e.configure).toHaveBeenCalledTimes(1);
+    expect(issues.some((i) => i.kind === 'limit')).toBe(true);
+    expect(issues.some((i) => i.kind === 'updates')).toBe(false);
+  });
+
+  test('limit on the first start retries through configure and keeps first overlay issues', async () => {
+    const e = fakeEngine([{}]);
+    e.start.mockResolvedValueOnce({ dynamicRules: { limitations: [new Error('MAX')] } });
+    const c = mk(e, async (_s, includeNetwork) => ({
+      filters: includeNetwork ? [filter()] : [],
+      droppedNetwork: 0,
+      networkRules: includeNetwork ? 1 : 0,
+      issues: includeNetwork ? [{ kind: 'updates', message: 'stale feed' }] : [],
+    }));
+    const issues = await c.apply(DEFAULT_SETTINGS);
+    expect(e.start).toHaveBeenCalledTimes(1);
+    expect(e.configure).toHaveBeenCalledTimes(1);
+    expect(issues).toContainEqual({ kind: 'updates', message: 'stale feed' });
+    expect(issues).toContainEqual({ kind: 'updates', message: SKIPPED });
   });
 });
