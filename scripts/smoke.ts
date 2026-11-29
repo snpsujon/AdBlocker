@@ -1,7 +1,7 @@
 /**
- * Dev-only walking-skeleton smoke test (`pnpm build && pnpm smoke`). Not used by unit tests.
+ * Dev-only walking-skeleton smoke test (`pnpm smoke`). Not used by unit tests.
  *
- * Loads dist/ into Playwright's bundled Chromium (branded Chrome 137+ ignores --load-extension)
+ * Loads dist-smoke/ into Playwright's bundled Chromium (branded Chrome 137+ ignores --load-extension)
  * and checks end to end:
  *  - the service worker starts and the engine reports no static-ruleset / limit issues with
  *    DEFAULT_SETTINGS (per-rule conversion errors are printed as warnings),
@@ -12,12 +12,11 @@
  *  - the element picker panel names the extension (not AdGuard),
  *  - a bundled JS (`#%#`) rule from the Ads list runs on its (locally mapped) site,
  *  - next to a generated extension holding most of Chrome's shared static-rule pool, lists are
- *    trimmed in priority order and the trim is reported (separate profile).
+ *    trimmed in priority order and the trim is reported (separate profile),
+ *  - a dev-only spike custom filter (id 100002) reaches the engine: its hiding and network rules
+ *    take effect, its scriptlet is ignored (engine policy: no userScripts API).
  *
- *  - a dev-only spike custom filter (id 100002, baked in by scripts/build.ts) reaches the engine:
- *    its cosmetic and network rules take effect while its scriptlet is ignored (engine policy) (background rule updates, Task 1).
- *
- * `pnpm smoke` first rebuilds dist/ (development mode) with that spike filter included.
+ * `pnpm smoke` first builds a development build with that spike filter into dist-smoke/ (never dist/).
  *
  * The test page is served locally but under a mapped *.test hostname: AdGuard Base disables
  * generic cosmetics on localhost/127.0.0.1 (`@@://127.0.0.1$generichide`).
@@ -32,7 +31,8 @@ import path from 'node:path';
 import { chromium, type BrowserContext, type CDPSession, type Worker } from 'playwright';
 import { EXTENSION_NAME } from '../src/shared/brand';
 
-const DIST = path.resolve('dist');
+const SMOKE_OUT = 'dist-smoke';
+const DIST = path.resolve(SMOKE_OUT);
 const HOST = 'smoke.adblocker.test';
 const BLOCKED_URL = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'; // `||pagead2.googlesyndication.com^`
 const HIDDEN_CLASS = 'ad-banner-300'; // AdGuard Base: `##.ad-banner-300`
@@ -370,7 +370,7 @@ async function probeLocalScriptRule(context: BrowserContext, port: number, rule:
   await page.close();
 }
 
-/** Custom filters (spike filter 100002) delivered to the engine: hiding, scriptlet and network rules all apply. */
+/** Custom filters (spike filter 100002) delivered to the engine: hiding and network rules apply; the scriptlet is ignored by engine policy. */
 async function probeCustomFilters(context: BrowserContext, port: number): Promise<void> {
   const page = await context.newPage();
   const failures = new Map<string, string>();
@@ -393,8 +393,8 @@ async function probeCustomFilters(context: BrowserContext, port: number): Promis
 }
 
 async function main(): Promise<void> {
-  console.log('Building dist/ with the spike custom filter…');
-  execFileSync('pnpm', ['build'], { stdio: 'inherit', shell: true, env: { ...process.env, DEV_CUSTOM_FILTERS: SPIKE_FILTERS } });
+  console.log(`Building ${SMOKE_OUT}/ with the spike custom filter...`);
+  execFileSync('pnpm', ['build'], { stdio: 'inherit', shell: true, env: { ...process.env, DEV_CUSTOM_FILTERS: SPIKE_FILTERS, BUILD_OUT: SMOKE_OUT } });
   const server = await startServer();
   const port = (server.address() as AddressInfo).port;
   const origin = `http://${HOST}:${port}`;

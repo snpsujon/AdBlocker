@@ -6,7 +6,8 @@ import { FILTER_CATALOG } from '../src/shared/filters';
 import { findBrandLeaks, rebrandAssistant } from './assistant-brand';
 import { buildManifest } from './manifest';
 
-const DIST = 'dist';
+/** BUILD_OUT lets scripts/smoke.ts build into dist-smoke/ without touching the real dist/. */
+const DIST = process.env.BUILD_OUT ?? 'dist';
 const FILTERS_CACHE = 'build-cache/filters';
 const WAR_CACHE = 'build-cache/web-accessible-resources';
 
@@ -105,7 +106,7 @@ async function main(): Promise<void> {
   });
 
   const leaks = findBrandLeaks(await readFile(path.join(DIST, 'assistant-inject.js'), 'utf8'));
-  if (leaks.length > 0) throw new Error(`dist/assistant-inject.js still shows AdGuard branding:\n  ${leaks.join('\n  ')}`);
+  if (leaks.length > 0) throw new Error(`${DIST}/assistant-inject.js still shows AdGuard branding:\n  ${leaks.join('\n  ')}`);
 
   // R1: UI pages and theme are flattened to the dist root.
   for (const html of await findFiles('src/ui', (n) => n.endsWith('.html'))) {
@@ -116,7 +117,7 @@ async function main(): Promise<void> {
   for (const css of await findFiles('src/ui', (n) => n.endsWith('.css'))) {
     const base = path.basename(css);
     const prior = seenCss.get(base);
-    if (prior) throw new Error(`CSS basename collision: ${prior} and ${css} both flatten to dist/${base}`);
+    if (prior) throw new Error(`CSS basename collision: ${prior} and ${css} both flatten to ${DIST}/${base}`);
     seenCss.set(base, css);
     await cp(css, path.join(DIST, base));
   }
@@ -133,7 +134,8 @@ async function main(): Promise<void> {
   const manifest = buildManifest({ version: pkg.version, rulesetIds: FILTER_CATALOG.map((f) => f.id) });
   await writeFile(path.join(DIST, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
-  await writeFile('build-cache/build-info.json', JSON.stringify({ mode: production ? 'production' : 'development', builtAt: new Date().toISOString() }));
+  // package.ts checks this marker for the real dist/; an alternate output dir (smoke) must not touch it.
+  if (DIST === 'dist') await writeFile('build-cache/build-info.json', JSON.stringify({ mode: production ? 'production' : 'development', builtAt: new Date().toISOString() }));
 
   console.log(`Built ${DIST}/ (${production ? 'production' : 'development'})`);
 }
