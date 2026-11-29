@@ -72,31 +72,43 @@ export function isScriptletRule(rule: string): boolean {
   return SCRIPTLET.test(rule);
 }
 
-export function sanitiseRules(lines: string[]): { rules: string[]; dropped: number } {
-  const seen = new Set<string>();
+/** Why sanitising dropped a line: a disallowed kind (or a control character), a repeat, or unparsable. */
+export type FeedRuleDrop = { index: number; rule: string; reason: 'kind' | 'control' | 'duplicate' | 'invalid'; firstIndex?: number };
+
+/** Per-line verdicts behind sanitiseRules: kept rules plus every non-blank, non-comment line it drops. */
+export function auditRules(lines: string[]): { rules: string[]; drops: FeedRuleDrop[] } {
+  const seen = new Map<string, number>();
   const rules: string[] = [];
-  let dropped = 0;
-  for (const line of lines) {
-    if (FEED_FORBIDDEN_CHARS.test(line)) {
-      dropped++;
-      continue;
-    }
+  const drops: FeedRuleDrop[] = [];
+  lines.forEach((line, index) => {
     const rule = line.trim();
-    if (rule === '' || rule.startsWith('!')) continue;
-    if (
-      feedRuleKind(rule) === 'rejected' ||
-      isJsRule(rule) ||
-      isScriptletRule(rule) ||
-      seen.has(rule) ||
-      validateCustomRules(rule).length > 0
-    ) {
-      dropped++;
-      continue;
+    if (FEED_FORBIDDEN_CHARS.test(line)) {
+      drops.push({ index, rule, reason: 'control' });
+      return;
     }
-    seen.add(rule);
+    if (rule === '' || rule.startsWith('!')) return;
+    if (feedRuleKind(rule) === 'rejected' || isJsRule(rule) || isScriptletRule(rule)) {
+      drops.push({ index, rule, reason: 'kind' });
+      return;
+    }
+    const first = seen.get(rule);
+    if (first !== undefined) {
+      drops.push({ index, rule, reason: 'duplicate', firstIndex: first });
+      return;
+    }
+    if (validateCustomRules(rule).length > 0) {
+      drops.push({ index, rule, reason: 'invalid' });
+      return;
+    }
+    seen.set(rule, index);
     rules.push(rule);
-  }
-  return { rules, dropped };
+  });
+  return { rules, drops };
+}
+
+export function sanitiseRules(lines: string[]): { rules: string[]; dropped: number } {
+  const { rules, drops } = auditRules(lines);
+  return { rules, dropped: drops.length };
 }
 
 export function canonicalFeedBody(f: Omit<FeedFile, 'sha256'>): string {

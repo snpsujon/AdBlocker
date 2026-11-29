@@ -40,3 +40,26 @@ test('treats a current list with no snapshot as having nothing added', async () 
   const { feed } = await buildFeedFile({ ...base, current: { 9: '||a^\n' }, snapshot: {}, hotfixesText: '' });
   expect(feed.lists).toEqual({});
 });
+
+test('CRLF hotfixes are kept, not silently dropped (I2)', async () => {
+  const { feed, hotfixErrors } = await buildFeedFile({
+    ...base, current: {}, snapshot: {}, hotfixesText: '! mine\r\nx.com##.nag\r\n||hot.example^\r\n\r\n',
+  });
+  expect(hotfixErrors).toEqual([]);
+  expect(feed.hotfixes).toEqual(['x.com##.nag', '||hot.example^']);
+});
+
+test('reports every hotfix line sanitising drops, with the reason (I2)', async () => {
+  const { feed, hotfixErrors } = await buildFeedFile({
+    ...base,
+    current: {},
+    snapshot: {},
+    hotfixesText: ['x.com##.nag', 'x.com#%#alert(1)', 'x.com##.nag', '##', 'x.com##.a\fx.com#$#abort-on-property-read y', ''].join('\r\n'),
+  });
+  expect(feed.hotfixes).toEqual(['x.com##.nag']);
+  expect(hotfixErrors).toHaveLength(4);
+  expect(hotfixErrors[0]).toMatch(/^line 2: .*not an allowed hiding or network rule/);
+  expect(hotfixErrors[1]).toMatch(/^line 3: x\.com##\.nag \(duplicate of line 1\)/);
+  expect(hotfixErrors[2]).toMatch(/^line 4: ## /);
+  expect(hotfixErrors[3]).toMatch(/^line 5: .*control or line-break character/);
+});

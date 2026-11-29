@@ -2,7 +2,15 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FILTER_CATALOG } from '../src/shared/filters';
-import { canonicalFeedBody, FEED_MAX_BYTES, feedRuleKind, sanitiseRules, sha256Hex, type FeedFile } from '../src/shared/feed';
+import {
+  auditRules,
+  canonicalFeedBody,
+  FEED_MAX_BYTES,
+  sanitiseRules,
+  sha256Hex,
+  type FeedFile,
+  type FeedRuleDrop,
+} from '../src/shared/feed';
 import { addedRules } from './feed/diff';
 import { download, filterTextUrl } from './fetch-filters';
 
@@ -17,6 +25,19 @@ export interface BuildFeedOptions {
 const SNAPSHOT_DIR = 'feed-snapshots';
 const OUT_DIR = 'public-feed/feed/v1';
 
+function dropReason(d: FeedRuleDrop): string {
+  switch (d.reason) {
+    case 'kind':
+      return 'not an allowed hiding or network rule; JavaScript, scriptlets, CSS injection, HTML filtering and $replace are rejected';
+    case 'control':
+      return 'contains a control or line-break character (tab, form feed, NUL, U+2028, ...)';
+    case 'duplicate':
+      return `duplicate of line ${(d.firstIndex ?? 0) + 1}`;
+    case 'invalid':
+      return 'invalid rule';
+  }
+}
+
 /** Pure: diffs each list against its release snapshot and validates hotfixes. */
 export async function buildFeedFile(
   opts: BuildFeedOptions,
@@ -30,17 +51,9 @@ export async function buildFeedFile(
     if (rules.length > 0) lists[String(id)] = rules;
   }
 
-  const hotfixErrors: string[] = [];
-  opts.hotfixesText.split('\n').forEach((raw, i) => {
-    const line = raw.replace(/\r$/, '').trim();
-    if (line === '' || line.startsWith('!')) return;
-    if (feedRuleKind(line) === 'rejected') {
-      hotfixErrors.push(
-        `line ${i + 1}: ${line} (not an allowed hiding or network rule; JavaScript, scriptlets, CSS injection, HTML filtering and $replace are rejected)`,
-      );
-    }
-  });
-  const hotfixes = sanitiseRules(opts.hotfixesText.split('\n')).rules;
+  // One split (CRLF or LF) feeds both the report and the sanitised output, so they cannot disagree.
+  const { rules: hotfixes, drops } = auditRules(opts.hotfixesText.split(/\r?\n/));
+  const hotfixErrors = drops.map((d) => `line ${d.index + 1}: ${d.reason === 'control' ? JSON.stringify(d.rule) : d.rule} (${dropReason(d)})`);
 
   const body = { schema: 1 as const, version: opts.version, generatedAt: opts.generatedAt, lists, hotfixes };
   const feed: FeedFile = { ...body, sha256: await sha256Hex(canonicalFeedBody(body)) };
