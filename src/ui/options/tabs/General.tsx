@@ -7,6 +7,7 @@ export function General({ settings, busy, save }: TabProps) {
   return (
     <section>
       <h2>General</h2>
+      <p className="hint">How blocking behaves everywhere you browse.</p>
       <div className="card">
         <Toggle
           label="Protection"

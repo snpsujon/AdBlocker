@@ -132,8 +132,17 @@ async function probePopup(context: BrowserContext, extensionId: string): Promise
   const name = (await popup.textContent('h1'))?.trim();
   check('popup header shows extension name', !!name, `h1=${name}`);
   for (const scheme of ['light', 'dark'] as const) {
-    await popup.emulateMedia({ colorScheme: scheme });
-    await popup.screenshot({ path: path.join(OUT, `popup-${scheme}.png`) });
+    await popup.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await popup.screenshot({ path: path.join(OUT, `popup-${scheme}.png`), fullPage: true });
+  }
+  // Dev-only fixed states (popup.tsx `?preview=`), for reviewing every site-toggle look.
+  for (const state of ['blocking', 'paused', 'off', 'unavailable', 'warning']) {
+    await popup.goto(`chrome-extension://${extensionId}/popup.html?preview=${state}`);
+    await popup.waitForSelector('.stats', { timeout: 10_000 });
+    for (const scheme of ['light', 'dark'] as const) {
+      await popup.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await popup.screenshot({ path: path.join(OUT, `popup-${state}-${scheme}.png`), fullPage: true });
+    }
   }
   check('popup no console errors', errors.length === 0, errors.join(' | ').slice(0, 500));
   await popup.close();
@@ -149,7 +158,7 @@ async function probeOptions(context: BrowserContext, extensionId: string, origin
   page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('[engine] ') && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 900, height: 700 });
-  await page.emulateMedia({ colorScheme: 'light' });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   const base = `chrome-extension://${extensionId}/options.html`;
   await page.goto(`${base}#general`);
   await page.waitForSelector('[role="tabpanel"]:not([hidden]) h2', { timeout: 10_000 });
@@ -158,11 +167,15 @@ async function probeOptions(context: BrowserContext, extensionId: string, origin
     await page.waitForSelector(`#panel-${tab}:not([hidden]) h2`, { timeout: 5_000 });
     await page.screenshot({ path: path.join(OUT, `options-${tab}-light.png`) });
     if (tab === 'general') {
-      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
       await page.screenshot({ path: path.join(OUT, 'options-general-dark.png') });
-      await page.emulateMedia({ colorScheme: 'light' });
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     }
   }
+  await page.evaluate("location.hash = 'lists'");
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.screenshot({ path: path.join(OUT, 'options-lists-narrow-light.png') });
+  await page.setViewportSize({ width: 900, height: 700 });
   check('options: all six tabs render', true);
 
   // Functional: save `||example.com^` and see a subresource request to example.com get blocked.

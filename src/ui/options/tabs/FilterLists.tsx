@@ -13,6 +13,7 @@ export function FilterLists({ settings, busy, change }: TabProps) {
   return (
     <section>
       <h2>Filter lists</h2>
+      <p className="hint">The rule lists that decide what gets blocked.</p>
       {GROUPS.map(({ group, title }) => (
         <div key={group}>
           <h3>{title}</h3>

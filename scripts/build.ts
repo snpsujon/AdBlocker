@@ -59,6 +59,24 @@ async function findFiles(dir: string, pred: (name: string) => boolean): Promise<
   return out;
 }
 
+/** IBM Plex (SIL OFL 1.1), latin subset, only the weights theme.css declares; bundled so the UI loads nothing remote. */
+const FONTS: { pkg: string; family: string; weights: number[] }[] = [
+  { pkg: '@fontsource/ibm-plex-sans', family: 'ibm-plex-sans', weights: [400, 500, 600] },
+  { pkg: '@fontsource/ibm-plex-mono', family: 'ibm-plex-mono', weights: [400, 500, 600] },
+];
+
+async function copyFonts(): Promise<void> {
+  const out = path.join(DIST, 'fonts');
+  await mkdir(out, { recursive: true });
+  for (const { pkg, family, weights } of FONTS) {
+    for (const w of weights) {
+      const file = `${family}-latin-${w}-normal.woff2`;
+      await cp(path.join('node_modules', pkg, 'files', file), path.join(out, file));
+    }
+  }
+  await cp(path.join('node_modules', FONTS[0].pkg, 'LICENSE'), path.join(out, 'OFL.txt'));
+}
+
 async function main(): Promise<void> {
   if (!(await exists(FILTERS_CACHE)) || !(await exists(WAR_CACHE)) || !(await exists(LOCAL_SCRIPT_RULES))) {
     throw new Error(`${FILTERS_CACHE}, ${WAR_CACHE} or ${LOCAL_SCRIPT_RULES} is missing — run pnpm filters first`);
@@ -98,6 +116,7 @@ async function main(): Promise<void> {
   }
 
   await cp('src/static/icons', path.join(DIST, 'icons'), { recursive: true });
+  await copyFonts();
   await cp('LICENSE', path.join(DIST, 'LICENSE')); // M7: GPL text ships inside the zip
 
   await cp(FILTERS_CACHE, path.join(DIST, 'filters'), { recursive: true });

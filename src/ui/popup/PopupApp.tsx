@@ -1,28 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { EXTENSION_NAME } from '../../shared/brand';
 import { sendApp, type PopupState, type UpdateResult } from '../../shared/messages';
+import { Mark } from '../Mark';
 import { applyTheme } from '../theme';
-import { siteToggleView } from './siteToggle';
+import { siteToggleView, type SiteTone } from './siteToggle';
 
 const ERROR_TEXT = 'Something went wrong — try reopening';
 const RELOAD_TEXT = 'Saved — reload the page to apply';
 
-function Logo() {
-  return (
-    <svg className="logo" viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3Z" />
-      <path fill="none" stroke="var(--bg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="m8.5 12 2.5 2.5 4.5-5" />
-    </svg>
-  );
-}
-
 function Header() {
   return (
     <div className="header">
-      <Logo />
-      <h1 className="name">{EXTENSION_NAME}</h1>
+      <h1 className="wordmark">
+        <Mark size={20} />
+        {EXTENSION_NAME}
+      </h1>
       <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={() => void chrome.runtime.openOptionsPage()}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3" />
           <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
         </svg>
@@ -35,23 +29,62 @@ function Skeleton() {
   return (
     <div className="popup" aria-busy="true">
       <Header />
-      <div className="skeleton sk-domain" />
-      <div className="skeleton sk-stats" />
+      <div className="sk-hero">
+        <div className="skeleton sk-domain" />
+        <div className="skeleton sk-count" />
+        <div className="skeleton sk-label" />
+        <div className="skeleton sk-total" />
+      </div>
       <div className="skeleton sk-toggle" />
-      <div className="skeleton sk-action" />
       <div className="skeleton sk-row" />
     </div>
   );
 }
 
-export function PopupApp() {
-  const [state, setState] = useState<PopupState | null>(null);
-  const [tabId, setTabId] = useState<number | null>(null);
+/** Presentation of the site toggle: names the domain where siteToggleView says "this site". */
+function SiteToggleLabel({ tone, label, domain }: { tone: SiteTone; label: string; domain: string | null }) {
+  if (domain && tone === 'on') {
+    return (
+      <>
+        <span className="st-main">Blocking on <span className="st-domain">{domain}</span></span>
+        <span className="st-sub">Click to pause on this site</span>
+      </>
+    );
+  }
+  if (domain && tone === 'paused') {
+    return (
+      <>
+        <span className="st-main">Paused on <span className="st-domain">{domain}</span></span>
+        <span className="st-sub">Click to resume</span>
+      </>
+    );
+  }
+  return <span className="st-main">{label}</span>;
+}
+
+function Crosshair() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <rect x="3.75" y="3.75" width="8.5" height="8.5" rx="1" />
+      <path d="M8 0.5v3.25M8 12.25v3.25M0.5 8h3.25M12.25 8h3.25" />
+    </svg>
+  );
+}
+
+interface Props {
+  /** Dev-only screenshot mode (popup.html?preview=...): render this state, never talk to the worker. */
+  preview?: { state: PopupState; tabId: number | null };
+}
+
+export function PopupApp({ preview }: Props = {}) {
+  const [state, setState] = useState<PopupState | null>(preview?.state ?? null);
+  const [tabId, setTabId] = useState<number | null>(preview?.tabId ?? null);
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (preview) return;
     let cancelled = false;
     (async () => {
       try {
@@ -73,7 +106,7 @@ export function PopupApp() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [preview]);
 
   const toggleSite = useCallback(async () => {
     if (!state || state.domain === null || busy) return;
@@ -129,16 +162,16 @@ export function PopupApp() {
   return (
     <div className="popup">
       <Header />
-      <div className="domain">{unavailable ? 'Not available on this page' : state.domain}</div>
       <div className="stats">
-        <div className="stat">
-          <span className="num">{state.pageBlocked.toLocaleString()}</span>
-          <span className="label">blocked on this page</span>
+        <div className="domain">{unavailable ? 'Not available on this page' : state.domain}</div>
+        <span className={`count${view.tone === 'off' || view.tone === 'unavailable' ? ' idle' : ''}`}>{state.pageBlocked.toLocaleString()}</span>
+        <div className="count-label caps">
+          <span className={`lamp${view.tone === 'on' ? ' on' : ''}`} aria-hidden="true" />
+          Blocked on this page
         </div>
-        <div className="stat secondary">
-          <span className="num">{state.totalBlocked.toLocaleString()}</span>
-          <span className="label">blocked total</span>
-        </div>
+        <p className="total">
+          <span className="n">{state.totalBlocked.toLocaleString()}</span> blocked since install
+        </p>
       </div>
       <button
         type="button"
@@ -147,16 +180,16 @@ export function PopupApp() {
         disabled={view.disabled || busy}
         onClick={() => void toggleSite()}
       >
-        <span className="dot" aria-hidden="true" />
-        {view.label}
-      </button>
-      <button type="button" className="action" disabled={view.disabled || tabId === null || busy} onClick={() => void pickElement()}>
-        Block an element
+        <SiteToggleLabel tone={view.tone} label={view.label} domain={state.domain} />
       </button>
       <div className="row">
-        <span id="global-label">Global protection</span>
+        <button type="button" className="action" disabled={view.disabled || tabId === null || busy} onClick={() => void pickElement()}>
+          <Crosshair />
+          Block an element
+        </button>
         <button type="button" className="switch" aria-labelledby="global-label" aria-pressed={state.protectionEnabled} disabled={busy || loadFailed} onClick={() => void toggleProtection()}>
-          {state.protectionEnabled ? 'ON' : 'OFF'}
+          <span id="global-label" className="sw-label">Global protection</span>
+          <span className="sw-track" aria-hidden="true"><span className="sw-knob" /></span>
         </button>
       </div>
       {state.warnings.map((w) => (

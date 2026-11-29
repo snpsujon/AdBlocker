@@ -3,6 +3,7 @@ import { EXTENSION_NAME } from '../../shared/brand';
 import { sendApp, type AppRequest, type UpdateResult } from '../../shared/messages';
 import { mergeSettings, type Settings } from '../../shared/settings';
 import type { EngineIssue, RuleError } from '../../shared/types';
+import { Mark } from '../Mark';
 import { applyTheme } from '../theme';
 import { TABS, tabFromHash, type TabId } from './logic';
 import { About } from './tabs/About';
@@ -111,7 +112,8 @@ export function OptionsApp() {
   return (
     <div className="options">
       <aside className="sidebar">
-        <h1 className="brand">{EXTENSION_NAME}</h1>
+        <h1 className="wordmark brand"><Mark size={20} />{EXTENSION_NAME}</h1>
+        <p className="rail-caption caps">Settings</p>
         <div className="tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKeyDown}>
           {TABS.map((t) => (
             <button
@@ -133,6 +135,7 @@ export function OptionsApp() {
       <main className="content">
         {issues.length > 0 ? (
           <div className="banner" role="alert">
+            <span className="banner-title caps">Needs attention</span>
             {issues.map((i) => (
               <p key={`${i.kind}:${i.message}`}>
                 {i.kind === 'limit' && i.message.startsWith("Chrome's rule limit")
