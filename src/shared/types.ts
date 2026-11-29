@@ -1,0 +1,11 @@
+/** A problem reported by the filtering engine (returned, never thrown, by start/configure). */
+export type EngineIssue = {
+  kind: 'staticFilters' | 'dynamicRules' | 'cspRules' | 'sessionRules' | 'limit';
+  message: string;
+};
+
+/** A problem with a single user rule, by 1-based line number. */
+export interface RuleError {
+  line: number;
+  message: string;
+}
