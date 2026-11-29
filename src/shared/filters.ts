@@ -15,7 +15,7 @@ export interface DistractionCategory {
 }
 
 export const FILTER_CATALOG: readonly FilterDef[] = [
-  { id: 2, title: 'Ads (AdGuard Base, includes EasyList)', group: 'ads', defaultOn: true },
+  { id: 2, title: 'Ads (base list, includes EasyList)', group: 'ads', defaultOn: true },
   { id: 11, title: 'Mobile ads', group: 'ads', defaultOn: false },
 
   { id: 3, title: 'Tracking protection', group: 'privacy', defaultOn: true },

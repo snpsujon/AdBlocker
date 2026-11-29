@@ -30,7 +30,6 @@ higher than the published one. To ship it:
 | `<all_urls>` host access, `scripting`, content scripts | Apply blocking and element hiding on every site the user visits. |
 | `declarativeNetRequest`, `declarativeNetRequestFeedback` | Block ad/tracker requests, and read matched rules to count blocks shown in the popup. |
 | `webRequest`, `webNavigation`, `tabs` | The blocking engine needs request and frame context; `tabs` provides the current page address for pause-on-site and the per-page counter. |
-| `activeTab` | The element picker acts on the tab the user is using. |
 | `storage`, `unlimitedStorage` | Store settings and the bundled filter data locally. |
 | `alarms` | Periodic roll-up of blocked-request statistics. |
 | `contextMenus` | "Block this element" context-menu entry. |
@@ -46,12 +45,14 @@ Single-purpose statement: blocks ads, trackers, cookie banners and distractions 
 - [ ] Pause on a site, then resume; the pause covers subdomains (e.g. www.youtube.com and m.youtube.com).
 - [ ] Element picker: pick a banner, it disappears, survives a page reload, and the rule appears under Custom rules.
 - [ ] Settings persist across a full browser restart.
+- [ ] Load unpacked in Chrome 121 (minimum supported, `minimum_chrome_version`): the extension loads, blocks ads and the popup and settings page open without errors.
 - [ ] Dark mode follows the OS theme (and the manual override works).
 - [ ] Popup count and lifetime total increase while browsing.
 
 ## Known limitations
 
 - Right after the background service worker wakes from idle, the first page loaded gets network blocking but no generic cosmetic hiding (engine behaviour). The next load is fine.
+- If another content blocker uses most of Chrome's shared static-rule space, lower-priority lists (Tracking first, then Distractions, Security; Ads last) are turned off for as long as needed; the popup and the settings banner say which.
 - `cspRules` warnings from AdGuard's own filter lists in the service worker console are expected.
 - The bundle is large (about 124 MB unzipped, mostly converted filter rulesets).
 
