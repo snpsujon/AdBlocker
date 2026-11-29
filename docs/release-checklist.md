@@ -23,6 +23,28 @@ higher than the published one. To ship it:
 2. Rebuild locally (`pnpm filters && pnpm release && pnpm smoke`), or re-run the workflow on the
    bumped commit, and upload that zip, never the unbumped artifact.
 
+## Rule updates (background rule feed)
+
+Between releases the extension downloads `feed/v1/<version>.json` (element-hiding and network rules only) from GitHub Pages. `.github/workflows/publish-feed.yml` rebuilds it every 6 hours and on every push to `main` that changes `hotfixes.txt`.
+
+One-time setup:
+
+1. Create the public GitHub repository, then enable GitHub Pages: Settings, Pages, Source: **GitHub Actions**.
+2. Set `FEED_BASE_URL` in `src/shared/brand.ts` (e.g. `https://<user>.github.io/<repo>`, no trailing slash) **before the first feed-capable release**. While it is empty the feature is inert: no alarm, no requests, no toggle in Settings.
+3. Run the "Publish rule feed" workflow once (Actions, Run workflow) after the first GitHub Release exists, then check `https://<user>.github.io/<repo>/feed/v1/<version>.json` loads.
+
+Every release:
+
+- Attach `release/filters-snapshot-<version>.zip` (written by `pnpm release`) to the GitHub Release whose tag is `v<version>` (or `<version>`). The feed for a version is "today's lists minus what that release shipped", so a release without its snapshot gets no feed. The feed covers the 3 newest releases.
+
+Shipping a hotfix (a site broke, a new nag to hide):
+
+1. Test the rule first in Settings, Custom rules.
+2. Add it to `hotfixes.txt`, one rule per line (hiding or network rules only; JavaScript and scriptlet rules fail the build with the line number).
+3. Push to `main`. The workflow republishes and installs pick it up within hours (at the next 6-hour check).
+
+Before the first public release also run the smoke test (`pnpm smoke`), which exercises a real feed end to end against a local server.
+
 ## Store permission justifications
 
 | Permission | Justification to paste |

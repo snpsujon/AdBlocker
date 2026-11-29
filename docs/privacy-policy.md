@@ -1,10 +1,11 @@
 # Privacy Policy: AdBlocker
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-11-30 (rule updates added)_
 
 **AdBlocker collects no personal data and no browsing data.**
 
-- It makes **no network requests** of its own. There is no analytics, telemetry, crash reporting, account system or remote code. Filter lists are bundled inside the extension and are updated only by installing a new version from the store.
+- There is no analytics, telemetry, crash reporting, account system or remote code. Filter lists are bundled inside the extension.
+- Every few hours, if "Download rule updates" is on (Settings, General; on by default), the extension downloads a public file of filter rules from the address set in the extension (a GitHub Pages site). The request contains no information about you or the pages you visit; like any web request it reveals your IP address to GitHub, which hosts the file. The file contains only element-hiding and request-blocking rules, never code. Turn the setting off and the extension makes no network requests at all. Builds without a rules address never make this request.
 - Everything you set (enabled filter lists, distraction toggles, allowlist, custom rules, theme, and the running count of blocked requests) is stored **only in browser-local extension storage** (`chrome.storage` and IndexedDB, which also holds the bundled filter data). It is never transmitted anywhere and never leaves your device.
 - Page content and the URLs of pages you visit are processed locally, in your browser, solely to decide what to block or hide. Nothing is recorded or sent.
 - The extension does not sell, share or transfer any data, because it never has any.

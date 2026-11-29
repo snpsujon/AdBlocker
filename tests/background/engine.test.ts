@@ -176,3 +176,15 @@ describe('EngineController overlay', () => {
     expect(issues).toContainEqual({ kind: 'updates', message: SKIPPED });
   });
 });
+
+test('userrulesWithOverlay appends only feed hiding rules to the user rules (custom-filter cosmetics never apply)', async () => {
+  const { userrulesWithOverlay } = await import('../../src/background/engine');
+  const filter = toEngineCustomFilter(100002, ['||ads.example^', 'a.com##.x', 'a.com#%#window.x=1', 'b.com#@#.y']);
+  const withFeed = userrulesWithOverlay('||mine.example^', { filters: [filter] });
+  expect(withFeed.content).toContain('||mine.example^');
+  expect(withFeed.content).toContain('a.com##.x');
+  expect(withFeed.content).toContain('b.com#@#.y');
+  expect(withFeed.content).not.toContain('ads.example');
+  expect(withFeed.content).not.toContain('#%#');
+  expect(userrulesWithOverlay('||mine.example^', null)).toEqual(toEngineUserrules('||mine.example^'));
+});

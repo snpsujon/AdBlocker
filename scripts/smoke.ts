@@ -13,10 +13,12 @@
  *  - a bundled JS (`#%#`) rule from the Ads list runs on its (locally mapped) site,
  *  - next to a generated extension holding most of Chrome's shared static-rule pool, lists are
  *    trimmed in priority order and the trim is reported (separate profile),
- *  - a dev-only spike custom filter (id 100002) reaches the engine: its hiding and network rules
- *    take effect, its scriptlet is ignored (engine policy: no userScripts API).
+ *  - rule updates end to end: a real feed (built with buildFeedFile) is served by the local server and
+ *    fetched by the dev build; list diffs and hotfixes hide, its network rule blocks, a bad checksum keeps
+ *    the previous rules and surfaces an issue, JS/scriptlet rules never run, and turning updates off
+ *    removes them.
  *
- * `pnpm smoke` first builds a development build with that spike filter into dist-smoke/ (never dist/).
+ * `pnpm smoke` first builds a development build pointing at that local feed into dist-smoke/ (never dist/).
  *
  * The test page is served locally but under a mapped *.test hostname: AdGuard Base disables
  * generic cosmetics on localhost/127.0.0.1 (`@@://127.0.0.1$generichide`).
@@ -30,6 +32,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, type BrowserContext, type CDPSession, type Worker } from 'playwright';
 import { EXTENSION_NAME } from '../src/shared/brand';
+import { canonicalFeedBody, sha256Hex, type FeedFile } from '../src/shared/feed';
+import { buildFeedFile } from './build-feed';
 
 const SMOKE_OUT = 'dist-smoke';
 const DIST = path.resolve(SMOKE_OUT);
@@ -40,14 +44,8 @@ const FATAL_KINDS = new Set(['staticFilters', 'limit']);
 
 const FEED_HOST = 'smoke-feed.test';
 const FEED_BLOCK_URL = 'https://feed-block.test/x.js';
-const SPIKE_FILTERS = JSON.stringify([{
-  filterId: 100002,
-  rules: [
-    `${FEED_HOST}##.feed-ad`,
-    `${FEED_HOST}#%#//scriptlet('set-constant', 'feedFlag', 'true')`,
-    '||feed-block.test^',
-  ],
-}]);
+const FEED_LIST_RULES = [`${FEED_HOST}##.smoke-feed-box`, '||feed-block.test^'].join('\n');
+const HOTFIX_RULES = `${FEED_HOST}##.smoke-hotfix-box`;
 
 type Issue = { kind: string; message: string };
 
@@ -62,10 +60,18 @@ const PAGE_HTML = `<!doctype html><html><head><title>smoke</title></head><body>
 <script src="${BLOCKED_URL}"></script><script src="/ok.js"></script></body></html>`;
 
 const FEED_HTML = `<!doctype html><html><head><title>feed</title></head><body>
-<div id="feed-ad" class="feed-ad">ad</div><div id="content">content</div></body></html>`;
+<div id="smoke-feed-box" class="smoke-feed-box">ad</div><div id="smoke-hotfix-box" class="smoke-hotfix-box">ad</div><div id="content">content</div></body></html>`;
+
+/** What the local feed endpoint serves next (set by the feed probe). */
+let feedResponse: { status: number; body: string } = { status: 404, body: '' };
+let smokeVersion = '';
 
 function startServer(): Promise<Server> {
   const server = createServer((req, res) => {
+    if (req.url === `/feed/v1/${smokeVersion}.json`) {
+      res.writeHead(feedResponse.status, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(feedResponse.body);
+      return;
+    }
     if (req.url === '/ok.js') res.writeHead(200, { 'content-type': 'text/javascript' }).end('window.__ok = true;');
     else if ((req.headers.host ?? '').startsWith(FEED_HOST)) res.writeHead(200, { 'content-type': 'text/html' }).end(FEED_HTML);
     else res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE_HTML);
@@ -370,33 +376,124 @@ async function probeLocalScriptRule(context: BrowserContext, port: number, rule:
   await page.close();
 }
 
-/** Custom filters (spike filter 100002) delivered to the engine: hiding and network rules apply; the scriptlet is ignored by engine policy. */
-async function probeCustomFilters(context: BrowserContext, port: number): Promise<void> {
-  const page = await context.newPage();
-  const failures = new Map<string, string>();
-  page.on('requestfailed', (r) => failures.set(r.url(), r.failure()?.errorText ?? '?'));
-  await page.goto(`http://${FEED_HOST}:${port}/?custom-filter=1`, { waitUntil: 'load' });
-  let display = '';
-  let flag: unknown;
-  for (let i = 0; i < 40 && display !== 'none'; i++) {
-    display = await page.$eval('#feed-ad', (el) => getComputedStyle(el).display);
-    flag = await page.evaluate('window.feedFlag');
-    if (display !== 'none') await page.waitForTimeout(250);
+const setFeed = (feed: FeedFile | string): void => {
+  feedResponse = { status: 200, body: typeof feed === 'string' ? feed : JSON.stringify(feed) };
+};
+
+/** Re-signs a feed after changing its body, so the checksum is valid but the content is hostile. */
+async function resign(feed: FeedFile, patch: Partial<FeedFile>): Promise<FeedFile> {
+  const { sha256: _old, ...rest } = { ...feed, ...patch };
+  return { ...rest, sha256: await sha256Hex(canonicalFeedBody(rest)) };
+}
+
+/** Real feed served by this script's local server, fetched by the dev-only worker hook. */
+async function probeFeed(context: BrowserContext, extensionId: string, worker: Worker, port: number): Promise<void> {
+  const fetchNow = async (): Promise<Issue[]> => {
+    await withTimeout(worker.evaluate('self.__fetchRuleUpdatesNow()') as Promise<unknown>, 60_000, 'fetch rule updates');
+    return readIssues(worker);
+  };
+  const visit = async (label: string, expectHidden = false) => {
+    const page = await context.newPage();
+    const failures = new Map<string, string>();
+    page.on('requestfailed', (r) => failures.set(r.url(), r.failure()?.errorText ?? '?'));
+    await page.goto(`http://${FEED_HOST}:${port}/?feed=${label}`, { waitUntil: 'load' });
+    // Cosmetic CSS is injected asynchronously: poll when the rule is expected to apply, settle briefly when not.
+    for (let i = 0; i < 40 && expectHidden && (await page.$eval('#smoke-feed-box', (el) => getComputedStyle(el).display)) !== 'none'; i++) {
+      await page.waitForTimeout(250);
+    }
+    await page.waitForTimeout(expectHidden ? 300 : 1500);
+    await page.evaluate(`fetch(${JSON.stringify(FEED_BLOCK_URL)}, { mode: 'no-cors' }).catch(() => undefined)`);
+    await page.waitForTimeout(1000);
+    const display = (id: string) => page.$eval(`#${id}`, (el) => getComputedStyle(el).display);
+    const state = {
+      feedAd: await display('smoke-feed-box'),
+      hotfixAd: await display('smoke-hotfix-box'),
+      blocked: failures.get(FEED_BLOCK_URL),
+      jsRan: await page.evaluate('window.jsRan'),
+      feedFlag: await page.evaluate('window.feedFlag'),
+    };
+    await page.close();
+    return state;
+  };
+
+  const { feed } = await buildFeedFile({
+    version: smokeVersion,
+    generatedAt: new Date().toISOString(),
+    current: { 2: FEED_LIST_RULES },
+    snapshot: { 2: '' },
+    hotfixesText: HOTFIX_RULES,
+  });
+
+  // 0. Baseline: no feed (404) -> nothing from the feed applies.
+  feedResponse = { status: 404, body: '' };
+  await fetchNow();
+  const base = await visit('baseline');
+  check('[feed] no feed yet: rules not applied', base.feedAd !== 'none' && base.hotfixAd !== 'none' && base.blocked !== 'net::ERR_BLOCKED_BY_CLIENT', JSON.stringify(base));
+
+  // 1. A valid feed: list diff + hotfix hide, network rule blocks.
+  setFeed(feed);
+  const issues1 = await fetchNow();
+  const ok = await visit('valid', true);
+  check('[feed] valid feed: list rule hides .smoke-feed-box', ok.feedAd === 'none', `display=${ok.feedAd}`);
+  check('[feed] valid feed: hotfix hides .smoke-hotfix-box', ok.hotfixAd === 'none', `display=${ok.hotfixAd}`);
+  check('[feed] valid feed: network rule blocks feed-block.test', ok.blocked === 'net::ERR_BLOCKED_BY_CLIENT', `failure=${ok.blocked ?? 'none'}`);
+  check('[feed] valid feed: no update issue', !issues1.some((i) => i.kind === 'updates'), JSON.stringify(issues1));
+
+  // 2. Wrong checksum -> rejected, previous rules stay, issue surfaced.
+  setFeed({ ...feed, hotfixes: [`${FEED_HOST}##.other`] });
+  const issues2 = await fetchNow();
+  const bad = await visit('bad-hash', true);
+  check('[feed] bad checksum: update issue reported', issues2.some((i) => i.kind === 'updates'), JSON.stringify(issues2));
+  check('[feed] bad checksum: previous rules still active', bad.feedAd === 'none' && bad.hotfixAd === 'none' && bad.blocked === 'net::ERR_BLOCKED_BY_CLIENT', JSON.stringify(bad));
+  const ext = await context.newPage();
+  await ext.goto(`chrome-extension://${extensionId}/options.html`);
+  const status = (await ext.evaluate(`chrome.runtime.sendMessage({ ns: 'app', type: 'getStatus' })`)) as {
+    issues: Issue[]; updatesAvailable: boolean; rulesUpdatedAt: number | null;
+  };
+  check('[feed] getStatus: updatesAvailable, issue visible, last-updated kept', status.updatesAvailable && status.issues.some((i) => i.kind === 'updates') && status.rulesUpdatedAt !== null, JSON.stringify(status));
+
+  // 3. Valid hash but JavaScript and scriptlet rules smuggled in -> neither runs.
+  setFeed(await resign(feed, {
+    hotfixes: [
+      ...feed.hotfixes,
+      `${FEED_HOST}#%#window.jsRan=true`,
+      `${FEED_HOST}#%#//scriptlet('set-constant', 'feedFlag', 'true')`,
+      `${FEED_HOST}##+js(set-constant, feedFlag, true)`,
+    ],
+  }));
+  const issues3 = await fetchNow();
+  const js = await visit('hostile', true);
+  check('[feed] JS and scriptlet rules never run', js.jsRan === undefined && js.feedFlag === undefined, `jsRan=${JSON.stringify(js.jsRan)} feedFlag=${JSON.stringify(js.feedFlag)}`);
+  check('[feed] a good fetch clears the earlier issue; legitimate rules still apply', !issues3.some((i) => i.kind === 'updates') && js.feedAd === 'none', `display=${js.feedAd} issues=${JSON.stringify(issues3)}`);
+
+  // 4. Updates switched off -> feed rules gone on the next load.
+  await ext.evaluate(`chrome.runtime.sendMessage({ ns: 'app', type: 'updateSettings', patch: { ruleUpdatesEnabled: false } })`);
+  const off = await visit('off');
+  check('[feed] updates off: feed rules no longer apply', off.feedAd !== 'none' && off.hotfixAd !== 'none' && off.blocked !== 'net::ERR_BLOCKED_BY_CLIENT', JSON.stringify(off));
+
+  // Screenshots of the settings UI with updates available (on).
+  await ext.evaluate(`chrome.runtime.sendMessage({ ns: 'app', type: 'updateSettings', patch: { ruleUpdatesEnabled: true } })`);
+  await ext.setViewportSize({ width: 900, height: 700 });
+  await ext.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  const OUT = path.resolve('smoke-output');
+  for (const tab of ['general', 'about']) {
+    await ext.goto(`chrome-extension://${extensionId}/options.html#${tab}`);
+    await ext.reload(); // fresh load: the page's issue banner comes from getStatus
+    await ext.waitForSelector(`#panel-${tab}:not([hidden]) h2`, { timeout: 5_000 });
+    await ext.waitForTimeout(300);
+    await ext.screenshot({ path: path.join(OUT, `options-${tab}-light.png`) });
+    if (tab === 'general') check('[feed] settings: rule update toggle shown', (await ext.locator('text=Download rule updates').count()) === 1);
+    if (tab === 'about') check('[feed] settings: About shows last-updated line', ((await ext.textContent('#panel-about')) ?? '').includes('Rules updated'));
   }
-  check('[custom filter] cosmetic rule hides .feed-ad', display === 'none', `display=${display}`);
-  check('[custom filter] feed scriptlet ignored (expected: engine policy, no userScripts API)', flag === undefined, `feedFlag=${JSON.stringify(flag)}`);
-  await page.evaluate(`fetch(${JSON.stringify(FEED_BLOCK_URL)}, { mode: 'no-cors' }).catch(() => undefined)`);
-  await page.waitForTimeout(1000);
-  const blocked = failures.get(FEED_BLOCK_URL);
-  check('[custom filter] network rule blocks feed-block.test', blocked === 'net::ERR_BLOCKED_BY_CLIENT', `failure=${blocked ?? 'none (not blocked)'}`);
-  await page.close();
+  await ext.close();
 }
 
 async function main(): Promise<void> {
-  console.log(`Building ${SMOKE_OUT}/ with the spike custom filter...`);
-  execFileSync('pnpm', ['build'], { stdio: 'inherit', shell: true, env: { ...process.env, DEV_CUSTOM_FILTERS: SPIKE_FILTERS, BUILD_OUT: SMOKE_OUT } });
   const server = await startServer();
   const port = (server.address() as AddressInfo).port;
+  console.log(`Building ${SMOKE_OUT}/ with the local feed at http://127.0.0.1:${port}...`);
+  execFileSync('pnpm', ['build'], { stdio: 'inherit', shell: true, env: { ...process.env, DEV_FEED_BASE_URL: `http://127.0.0.1:${port}`, BUILD_OUT: SMOKE_OUT } });
+  smokeVersion = (JSON.parse(await readFile(path.join(DIST, 'manifest.json'), 'utf8')) as { version: string }).version;
   const origin = `http://${HOST}:${port}`;
   const localRule = await pickLocalScriptRule();
   const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'adblocker-smoke-'));
@@ -462,7 +559,7 @@ async function main(): Promise<void> {
     await probeOptions(context, extensionId, origin);
     await probePicker(context, extensionId, origin);
     await probeLocalScriptRule(context, port, localRule);
-    await probeCustomFilters(context, port);
+    await probeFeed(context, extensionId, w2, port);
 
     const unexpected = workerErrors.filter((e) => !e.startsWith('[engine] '));
     check('no unexpected service worker console errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 2000));

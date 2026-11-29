@@ -15,7 +15,8 @@ A free, open-source ad blocker for Chrome (Manifest V3). *AdBlocker* is a workin
 - Allowlist, custom rules, and per-list filter control
 - Element picker ("Block this element")
 - Dark mode following the system theme, with manual override
-- No data collected and no network requests from the extension ([privacy policy](docs/privacy-policy.md))
+- Background rule updates: new hiding and blocking rules between releases, from a public file on GitHub Pages (optional, one toggle in Settings; element-hiding and network rules only, never code)
+- No data collected; the only network request is that optional rules download ([privacy policy](docs/privacy-policy.md))
 
 ## Build
 
@@ -30,6 +31,10 @@ pnpm build     # builds dist/
 Then open `chrome://extensions`, enable Developer mode, choose "Load unpacked" and select `dist/`.
 
 `pnpm release` makes a production build and writes `release/adblocker-<version>.zip` for store upload (`pnpm package` alone refuses a development build). See [docs/release-checklist.md](docs/release-checklist.md).
+
+## Rule updates and hotfixes
+
+Once `FEED_BASE_URL` (`src/shared/brand.ts`) points at your GitHub Pages site, installs check `feed/v1/<version>.json` every 6 hours. `pnpm feed` builds those files from the release snapshots (`feed-snapshots/<version>/`) and `hotfixes.txt`; the `publish-feed.yml` workflow runs it on a schedule and deploys to Pages. To ship a quick fix between releases, add a rule to `hotfixes.txt` and push to `main`. Setup details: [docs/release-checklist.md](docs/release-checklist.md).
 
 ## Tests
 

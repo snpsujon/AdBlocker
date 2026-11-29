@@ -142,7 +142,9 @@ export function OptionsApp() {
               <p key={`${i.kind}:${i.message}`}>
                 {i.kind === 'limit' && i.message.startsWith("Chrome's rule limit")
                   ? `${i.message}. Another content blocker may be using Chrome's shared rule space.`
-                  : <>Some rules couldn&apos;t be applied: {i.message}</>}
+                  : i.kind === 'updates'
+                    ? i.message
+                    : <>Some rules couldn&apos;t be applied: {i.message}</>}
               </p>
             ))}
           </div>

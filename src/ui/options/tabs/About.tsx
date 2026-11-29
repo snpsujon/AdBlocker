@@ -15,7 +15,7 @@ export function About({ updatesAvailable, updatesEnabled, updatedAt }: Props) {
         <p><strong>{EXTENSION_NAME}</strong> version {chrome.runtime.getManifest().version}</p>
         {updatesAvailable ? (
           <p className="toggle-desc">
-            {updatesEnabled ? `Rules: ${formatUpdatedAt(updatedAt, Date.now()).toLowerCase()}` : 'Rule updates are off'}
+            {updatesEnabled ? `Rules ${formatUpdatedAt(updatedAt, Date.now()).toLowerCase()}` : 'Rule updates are off'}
           </p>
         ) : null}
         <p>

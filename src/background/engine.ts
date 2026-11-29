@@ -4,6 +4,7 @@ import { FilterList } from '@adguard/tsurlfilter';
 import type { Configuration, TsWebExtension } from '@adguard/tswebextension/mv3';
 import type { Settings } from '../shared/settings';
 import type { EngineIssue, RuleError } from '../shared/types';
+import { feedRuleKind } from '../shared/feed';
 import type { Overlay } from './updates';
 import { fitRulesets, limitIssue, staticRuleBudget, type RuleBudgetSource } from './budget';
 
@@ -70,6 +71,18 @@ export function toEngineUserrules(raw: string): EngineUserrules {
 export function toEngineCustomFilter(filterId: number, rules: string[]): EngineCustomFilter {
   const list = new FilterList(rules.join('\n'));
   return { filterId, content: list.getContent(), conversionData: list.getConversionData(), trusted: false };
+}
+
+/**
+ * tswebextension 7.0.1 feeds custom (remote) filters to the cosmetic engine only when the userScripts API is
+ * enabled, so their hiding rules would never apply. Feed hiding rules therefore ride along with the user rules
+ * (cosmetic CSS works there); network rules stay in the custom filters (DNR dynamic rules).
+ */
+export function userrulesWithOverlay(customRules: string, overlay: Pick<Overlay, 'filters'> | null): EngineUserrules {
+  const hiding = (overlay?.filters ?? []).flatMap((f) =>
+    String(f.content).split('\n').map((l) => l.trim()).filter((l) => feedRuleKind(l) === 'hiding'),
+  );
+  return toEngineUserrules(hiding.length > 0 ? `${customRules}\n${hiding.join('\n')}` : customRules);
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -187,9 +200,8 @@ export class EngineController {
   private async run(requested: Settings): Promise<EngineIssue[]> {
     try {
       const { settings: s, issues: budgetIssues } = await this.fitToBudget(requested);
-      const userrules = toEngineUserrules(s.customRules);
       let { overlay, issues: overlayIssues } = await this.loadOverlay(s, true);
-      let result = await this.applyConfig(buildEngineConfig(s, userrules, overlay?.filters ?? []));
+      let result = await this.applyConfig(buildEngineConfig(s, userrulesWithOverlay(s.customRules, overlay), overlay?.filters ?? []));
       const firstOverlay = overlay;
       let firstIssues: EngineIssue[] = [];
       let skipped = (overlay?.droppedNetwork ?? 0) > 0;
@@ -200,7 +212,7 @@ export class EngineController {
         overlayIssues = [...overlayIssues, ...retry.issues];
         overlay = retry.overlay ?? { filters: [], droppedNetwork: 0, networkRules: 0 };
         firstIssues = firstOverlay?.issues ?? [];
-        result = await this.applyConfig(buildEngineConfig(s, userrules, overlay.filters));
+        result = await this.applyConfig(buildEngineConfig(s, userrulesWithOverlay(s.customRules, overlay), overlay.filters));
         skipped = true;
       }
       const engineIssues = summarizeResult(result);

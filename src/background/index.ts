@@ -190,6 +190,11 @@ Object.defineProperties(self, {
   __engineReady: { get: () => controller.ready },
 });
 
+// Dev builds only (a feed URL define is set): lets scripts/smoke.ts trigger a fetch without waiting for the alarm.
+if (typeof __DEV_FEED_BASE_URL__ !== 'undefined' && __DEV_FEED_BASE_URL__ !== '') {
+  Object.defineProperty(self, '__fetchRuleUpdatesNow', { value: () => fetchAndApply() });
+}
+
 // One serialised write path shared by the router and the element picker (no lost updates).
 const baseMutator = createSettingsMutator({
   loadSettings,

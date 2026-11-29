@@ -1,0 +1,59 @@
+name: Publish rule feed
+
+# Publishes feed/v1/<version>.json for the 3 newest releases to GitHub Pages: what each release
+# shipped (its filters-snapshot zip) versus today's AdGuard lists, plus hotfixes.txt.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [hotfixes.txt]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Download release snapshots (3 newest releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p feed-snapshots
+          for tag in $(gh release list --limit 3 --json tagName --jq '.[].tagName'); do
+            version="${tag#v}"
+            dir="feed-snapshots/${version}"
+            mkdir -p "$dir"
+            if gh release download "$tag" --pattern 'filters-snapshot-*.zip' --dir "$dir"; then
+              unzip -q -o "$dir"/filters-snapshot-*.zip -d "$dir"
+              rm -f "$dir"/filters-snapshot-*.zip
+            else
+              echo "::warning::Release $tag has no filters-snapshot zip; no feed for that version"
+              rmdir "$dir" 2>/dev/null || true
+            fi
+          done
+      - run: pnpm feed
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public-feed
+      - id: deployment
+        uses: actions/deploy-pages@v4
