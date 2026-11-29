@@ -1,0 +1,83 @@
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { convertFilters } from '@adguard/dnr-converter/cli';
+import { copyWar } from '@adguard/tswebextension/cli';
+import { getFilterName } from '@adguard/tswebextension/mv3/utils';
+import { FILTER_CATALOG } from '../src/shared/filters';
+import { extractAllowIds } from './allow-ids';
+
+const BASE_URL = 'https://filters.adtidy.org/extension/chromium-mv3';
+const METADATA_URL = `${BASE_URL}/filters.js`; // .js for CDN caching; the body is JSON
+const FILTERS_DIR = 'build-cache/filters';
+const DECLARATIVE_DIR = `${FILTERS_DIR}/declarative`;
+const WAR_REDIRECTS_DIR = 'build-cache/web-accessible-resources/redirects';
+const RESOURCES_DIR = '/web-accessible-resources/redirects';
+
+/** Download a URL as text; abort on non-200 or empty body so a partial list never ships. */
+async function download(url: string): Promise<string> {
+  const res = await fetch(url);
+  if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status}): ${url}`);
+  const body = await res.text();
+  if (!body.trim()) throw new Error(`Download returned an empty body: ${url}`);
+  return body;
+}
+
+/**
+ * convertFilters() runs path.resolve(cwd, resourcesDir) on the web-accessible-resources
+ * path and then requires a leading '/'. On Windows that yields 'C:\web-accessible-resources...'
+ * and the converter throws. The value is only embedded in redirect rules as a URL path, so
+ * keep it verbatim while the converter runs.
+ */
+async function withPosixResourcesPath<T>(fn: () => Promise<T>): Promise<T> {
+  const original = path.resolve;
+  path.resolve = ((...segments: string[]) =>
+    segments[segments.length - 1] === RESOURCES_DIR ? RESOURCES_DIR : original(...segments)) as typeof path.resolve;
+  try {
+    return await fn();
+  } finally {
+    path.resolve = original;
+  }
+}
+
+async function main(): Promise<void> {
+  await mkdir(FILTERS_DIR, { recursive: true });
+
+  console.info(`Downloading filter metadata ${METADATA_URL}`);
+  const metadataText = await download(METADATA_URL);
+  const metadata = JSON.parse(metadataText) as { filters?: Array<{ filterId: number }> };
+  const known = new Set((metadata.filters ?? []).map(f => f.filterId));
+  const missing = FILTER_CATALOG.map(f => f.id).filter(id => !known.has(id));
+  if (missing.length > 0) {
+    throw new Error(`Filter ids missing from AdGuard metadata: ${missing.join(', ')}`);
+  }
+  await writeFile(path.join(FILTERS_DIR, 'filters.json'), metadataText);
+
+  for (const { id } of FILTER_CATALOG) {
+    const url = `${BASE_URL}/filters/${id}.txt`;
+    console.info(`Downloading ${url}`);
+    await writeFile(path.join(FILTERS_DIR, getFilterName(id)), await download(url));
+  }
+
+  await withPosixResourcesPath(() =>
+    convertFilters(FILTERS_DIR, RESOURCES_DIR, DECLARATIVE_DIR, { debug: false, prettifyJson: false }),
+  );
+
+  const allowIds: Record<string, number[]> = {};
+  for (const { id } of FILTER_CATALOG) {
+    const key = `ruleset_${id}`;
+    const file = path.join(DECLARATIVE_DIR, key, `${key}.json`);
+    const rules = JSON.parse(await readFile(file, 'utf8')) as Array<{ id: number; action: { type: string } }>;
+    allowIds[key] = extractAllowIds(rules);
+  }
+  await writeFile(path.join(FILTERS_DIR, 'allow-ids.json'), JSON.stringify(allowIds));
+
+  await copyWar(WAR_REDIRECTS_DIR);
+  const redirects = await readdir(WAR_REDIRECTS_DIR);
+  if (redirects.length === 0) throw new Error(`copyWar produced no files in ${WAR_REDIRECTS_DIR}`);
+  console.info(`Done: ${FILTER_CATALOG.length} filters, ${redirects.length} redirect resources.`);
+}
+
+main().catch(err => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
