@@ -1,16 +1,18 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { convertFilters } from '@adguard/dnr-converter/cli';
 import { copyWar } from '@adguard/tswebextension/cli';
 import { getFilterName } from '@adguard/tswebextension/mv3/utils';
 import { FILTER_CATALOG } from '../src/shared/filters';
 import { extractAllowIds } from './allow-ids';
+import { collectRedirectPaths } from './redirects';
 
 const BASE_URL = 'https://filters.adtidy.org/extension/chromium-mv3';
 const METADATA_URL = `${BASE_URL}/filters.js`; // .js for CDN caching; the body is JSON
 const FILTERS_DIR = 'build-cache/filters';
 const DECLARATIVE_DIR = `${FILTERS_DIR}/declarative`;
-const WAR_REDIRECTS_DIR = 'build-cache/web-accessible-resources/redirects';
+const WAR_DIR = 'build-cache/web-accessible-resources';
+const WAR_REDIRECTS_DIR = `${WAR_DIR}/redirects`;
 const RESOURCES_DIR = '/web-accessible-resources/redirects';
 
 /** Download a URL as text; abort on non-200 or empty body so a partial list never ships. */
@@ -40,6 +42,9 @@ async function withPosixResourcesPath<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function main(): Promise<void> {
+  // Start clean so a failed run can't leave a mix of old and new lists.
+  await rm(FILTERS_DIR, { recursive: true, force: true });
+  await rm(WAR_DIR, { recursive: true, force: true });
   await mkdir(FILTERS_DIR, { recursive: true });
 
   console.info(`Downloading filter metadata ${METADATA_URL}`);
@@ -63,17 +68,36 @@ async function main(): Promise<void> {
   );
 
   const allowIds: Record<string, number[]> = {};
+  const redirectPaths = new Set<string>();
   for (const { id } of FILTER_CATALOG) {
     const key = `ruleset_${id}`;
     const file = path.join(DECLARATIVE_DIR, key, `${key}.json`);
-    const rules = JSON.parse(await readFile(file, 'utf8')) as Array<{ id: number; action: { type: string } }>;
+    const rules = JSON.parse(await readFile(file, 'utf8')) as Array<{
+      id: number;
+      action: { type: string; redirect?: { extensionPath?: string } };
+    }>;
     allowIds[key] = extractAllowIds(rules);
+    for (const p of collectRedirectPaths(rules)) redirectPaths.add(p);
   }
   await writeFile(path.join(FILTERS_DIR, 'allow-ids.json'), JSON.stringify(allowIds));
 
-  await copyWar(WAR_REDIRECTS_DIR);
+  // copyWar writes <dest>/redirects.yml and <dest>/redirects/<files>, which matches the
+  // '/web-accessible-resources/redirects/<file>' paths embedded in the rulesets.
+  await copyWar(WAR_DIR);
   const redirects = await readdir(WAR_REDIRECTS_DIR);
   if (redirects.length === 0) throw new Error(`copyWar produced no files in ${WAR_REDIRECTS_DIR}`);
+  const missingPaths: string[] = [];
+  for (const p of redirectPaths) {
+    try {
+      await access(path.join('build-cache', p));
+    } catch {
+      missingPaths.push(p);
+    }
+  }
+  if (missingPaths.length > 0) {
+    throw new Error(`Redirect resources referenced by rulesets but missing under build-cache/: ${missingPaths.join(", ")}`);
+  }
+  console.info(`Redirect check: ${redirectPaths.size} distinct extensionPaths all present.`);
   console.info(`Done: ${FILTER_CATALOG.length} filters, ${redirects.length} redirect resources.`);
 }
 
