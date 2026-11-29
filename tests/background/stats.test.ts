@@ -75,6 +75,62 @@ describe('StatsTracker', () => {
     expect(await t.pageCount(6)).toBe(0);
   });
 
+  test('poll boundary: a match at exactly cutoff is counted next poll, once', async () => {
+    let now = 200;
+    let stored = { total: 0, lastPoll: 100 };
+    const all = [m(1, 'ruleset_2', 5, 150), m(2, 'ruleset_2', 5, 200)];
+    const t = new StatsTracker(
+      makeDeps({
+        getMatchedRules: async (f) => ({ rulesInfo: all.filter((r) => r.timeStamp >= (f.minTimeStamp ?? 0)) }),
+        storage: { get: async () => stored, set: async (v) => void (stored = v) },
+        now: () => now,
+      }),
+    );
+    await t.poll();
+    expect(await t.total()).toBe(1);
+    expect(stored.lastPoll).toBe(200);
+    now = 300;
+    await t.poll();
+    expect(await t.total()).toBe(2);
+    await t.poll();
+    expect(await t.total()).toBe(2);
+  });
+
+  test('overlapping polls count each match once', async () => {
+    let stored: { total: number; lastPoll: number } | undefined = { total: 0, lastPoll: 0 };
+    const t = new StatsTracker(
+      makeDeps({
+        getMatchedRules: async (f) => {
+          await new Promise((r) => setTimeout(r, 5));
+          return { rulesInfo: [m(1, 'ruleset_2', 5, 50)].filter((r) => r.timeStamp >= (f.minTimeStamp ?? 0)) };
+        },
+        storage: { get: async () => stored, set: async (v) => void (stored = v) },
+        now: () => 100,
+      }),
+    );
+    await Promise.all([t.poll(), t.poll()]);
+    expect(await t.total()).toBe(1);
+  });
+
+  test('poll waits for allow-id readiness before counting', async () => {
+    let allowReady = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const t = new StatsTracker(
+      makeDeps({
+        getMatchedRules: async () => ({ rulesInfo: [m(9, 'ruleset_2', 5, 50)] }),
+        isAllowRule: (_s, id) => allowReady && id === 9,
+        ready: () => gate,
+        now: () => 100,
+      }),
+    );
+    const p = t.poll();
+    allowReady = true;
+    release();
+    await p;
+    expect(await t.total()).toBe(0);
+  });
+
   test('poll never throws when quota is exceeded; total unchanged', async () => {
     const set = vi.fn(async () => undefined);
     const t = new StatsTracker(
@@ -98,5 +154,7 @@ describe('makeIsAllowRule', () => {
     expect(f('ruleset_2', 9)).toBe(true);
     expect(f('ruleset_2', 1)).toBe(false);
     expect(f('_dynamic', 77)).toBe(true);
+    expect(f('_session', 77)).toBe(false);
+    expect(makeIsAllowRule({}, new Set(), new Set([5]))('_session', 5)).toBe(true);
   });
 });

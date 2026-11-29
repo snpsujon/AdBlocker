@@ -12,8 +12,9 @@ const handleEngineMessage = engine.getMessageHandler();
 // --- Stats ---------------------------------------------------------------
 let staticAllowIds: Record<string, number[]> = {};
 let dynamicAllowIds = new Set<number>();
-let isAllowRule = makeIsAllowRule(staticAllowIds, dynamicAllowIds);
-const rebuildIsAllowRule = () => { isAllowRule = makeIsAllowRule(staticAllowIds, dynamicAllowIds); };
+let sessionAllowIds = new Set<number>();
+let isAllowRule = makeIsAllowRule(staticAllowIds, dynamicAllowIds, sessionAllowIds);
+const rebuildIsAllowRule = () => { isAllowRule = makeIsAllowRule(staticAllowIds, dynamicAllowIds, sessionAllowIds); };
 
 const STATS_KEY = 'stats';
 const baselineKey = (tabId: number) => `tabBaseline:${tabId}`;
@@ -32,6 +33,7 @@ const tracker = new StatsTracker({
     set: (tabId, ts) => chrome.storage.session.set({ [baselineKey(tabId)]: ts }),
   },
   now: () => Date.now(),
+  ready: () => allowIdsReady,
 });
 
 const loadStaticAllowIds = async () => {
@@ -46,15 +48,18 @@ const loadStaticAllowIds = async () => {
 
 const refreshDynamicAllowIds = async () => {
   try {
-    const rules = await chrome.declarativeNetRequest.getDynamicRules();
-    dynamicAllowIds = new Set(
-      rules.filter((r) => r.action.type === 'allow' || r.action.type === 'allowAllRequests').map((r) => r.id),
-    );
+    const isAllow = (r: chrome.declarativeNetRequest.Rule) =>
+      r.action.type === 'allow' || r.action.type === 'allowAllRequests';
+    dynamicAllowIds = new Set((await chrome.declarativeNetRequest.getDynamicRules()).filter(isAllow).map((r) => r.id));
+    sessionAllowIds = new Set((await chrome.declarativeNetRequest.getSessionRules()).filter(isAllow).map((r) => r.id));
     rebuildIsAllowRule();
   } catch (e) {
-    console.error('[stats] failed to read dynamic rules:', e);
+    console.error('[stats] failed to read dynamic/session rules:', e);
   }
 };
+
+// Static ids + first dynamic/session refresh; stats paths await this so allow matches are never counted as blocks.
+const allowIdsReady: Promise<void> = Promise.all([loadStaticAllowIds(), refreshDynamicAllowIds()]).then(() => undefined);
 
 const applyAndRefresh = async (settings: Settings) => {
   const issues = await controller.apply(settings);
@@ -96,7 +101,6 @@ chrome.alarms
   .get('stats')
   .then((a) => (a ? undefined : chrome.alarms.create('stats', { periodInMinutes: 1 })))
   .catch((e: unknown) => console.error('[stats] alarm setup failed:', e));
-void loadStaticAllowIds();
 loadSettings().then(applyBadgeSetting).catch((e: unknown) => console.error('[stats] badge init failed:', e));
 
 bootstrap({ controller: { apply: applyAndRefresh }, loadSettings })

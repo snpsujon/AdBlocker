@@ -19,9 +19,12 @@ export interface StatsDeps {
     set(tabId: number, ts: number): Promise<void>;
   };
   now: () => number;
+  /** Resolves once allow-rule ids are loaded; poll/pageCount wait on it so allow matches are never counted. */
+  ready?: () => Promise<void>;
 }
 
 const DYNAMIC_RULESET_ID = '_dynamic';
+const SESSION_RULESET_ID = '_session';
 
 export class StatsTracker {
   /** Fallback only, used when getMatchedRules is rate-limited. */
@@ -35,15 +38,28 @@ export class StatsTracker {
     return (this.cached ??= (await this.deps.storage.get()) ?? { total: 0, lastPoll: 0 });
   }
 
-  /** Adds non-allow matches since the last poll to the persisted total. Never throws. */
-  async poll(): Promise<void> {
+  private pollChain: Promise<void> = Promise.resolve();
+
+  /** Adds non-allow matches since the last poll to the persisted total. Never throws; overlapping calls run serially. */
+  poll(): Promise<void> {
+    const run = this.pollChain.then(() => this.pollOnce());
+    this.pollChain = run;
+    return run;
+  }
+
+  private async pollOnce(): Promise<void> {
     try {
+      await this.deps.ready?.();
       const state = await this.state();
+      const cutoff = this.deps.now(); // captured before the query so no match falls between polls
       const { rulesInfo } = await this.deps.getMatchedRules({ minTimeStamp: state.lastPoll });
       const fresh = rulesInfo.filter(
-        (r) => r.timeStamp >= state.lastPoll && !this.deps.isAllowRule(r.rule.rulesetId, r.rule.ruleId),
+        (r) =>
+          r.timeStamp >= state.lastPoll &&
+          r.timeStamp < cutoff &&
+          !this.deps.isAllowRule(r.rule.rulesetId, r.rule.ruleId),
       );
-      const next = { total: state.total + fresh.length, lastPoll: this.deps.now() };
+      const next = { total: state.total + fresh.length, lastPoll: cutoff };
       await this.deps.storage.set(next);
       this.cached = next;
     } catch (e) {
@@ -53,6 +69,7 @@ export class StatsTracker {
 
   async pageCount(tabId: number): Promise<number> {
     try {
+      await this.deps.ready?.();
       const baseline = await this.deps.baselines.get(tabId);
       const filter = baseline === undefined ? { tabId } : { tabId, minTimeStamp: baseline };
       const { rulesInfo } = await this.deps.getMatchedRules(filter);
@@ -79,10 +96,14 @@ export class StatsTracker {
 export function makeIsAllowRule(
   allowIds: Record<string, number[]>,
   dynamicAllowIds: Set<number>,
+  sessionAllowIds: Set<number> = new Set(),
 ): (rulesetId: string, ruleId: number) => boolean {
   const sets = new Map(Object.entries(allowIds).map(([k, v]) => [k, new Set(v)]));
-  return (rulesetId, ruleId) =>
-    rulesetId === DYNAMIC_RULESET_ID ? dynamicAllowIds.has(ruleId) : (sets.get(rulesetId)?.has(ruleId) ?? false);
+  return (rulesetId, ruleId) => {
+    if (rulesetId === DYNAMIC_RULESET_ID) return dynamicAllowIds.has(ruleId);
+    if (rulesetId === SESSION_RULESET_ID) return sessionAllowIds.has(ruleId);
+    return sets.get(rulesetId)?.has(ruleId) ?? false;
+  };
 }
 
 /** Shows/hides the toolbar badge count (Chrome counts blocked requests per tab itself). */
