@@ -2,7 +2,8 @@ import { TsWebExtension, type Message } from '@adguard/tswebextension/mv3';
 import { bootstrap } from './bootstrap';
 import { EngineController } from './engine';
 import { StatsTracker, applyBadgeSetting, makeIsAllowRule } from './stats';
-import { loadSettings } from './storage';
+import { loadSettings, saveSettings } from './storage';
+import { createRouter } from './router';
 import type { Settings } from '../shared/settings';
 
 const engine = new TsWebExtension('/web-accessible-resources/redirects');
@@ -84,9 +85,27 @@ Object.defineProperties(self, {
   __engineReady: { get: () => controller.ready },
 });
 
+const router = createRouter({
+  ready: controller.ready,
+  loadSettings,
+  saveSettings,
+  apply: applyAndRefresh,
+  getIssues: () => controller.lastIssues,
+  pageCount: (tabId) => tracker.pageCount(tabId),
+  total: () => tracker.total(),
+  applyBadge: applyBadgeSetting,
+});
+
 // Registered synchronously at top level so messages that wake the worker are not lost.
-// Task 7 replaces this with a router; for now every message goes to the engine.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const r = router(message, sender);
+  if (r) {
+    r.then(sendResponse, (e: unknown) => {
+      console.error('[background] app message failed:', e);
+      sendResponse(undefined);
+    });
+    return true;
+  }
   controller.ready
     .then(() => handleEngineMessage(message as Message, sender as Parameters<typeof handleEngineMessage>[1]))
     .then(sendResponse, (e: unknown) => {

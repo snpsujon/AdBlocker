@@ -113,8 +113,8 @@ export class EngineController {
   }
 
   private async run(s: Settings): Promise<EngineIssue[]> {
-    const config = buildEngineConfig(s, toEngineUserrules(s.customRules));
     try {
+      const config = buildEngineConfig(s, toEngineUserrules(s.customRules));
       let result: unknown;
       if (!this.started) {
         if (!this.storageReady) {
@@ -130,7 +130,8 @@ export class EngineController {
       return this.issues;
     } catch (e) {
       console.error('[engine] apply failed:', e);
-      throw e;
+      this.issues = [{ kind: 'engine', message: messageOf(e) }];
+      return this.issues;
     }
   }
 }

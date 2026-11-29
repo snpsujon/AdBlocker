@@ -70,3 +70,38 @@ test('EngineController records issues from the engine result', async () => {
   expect(controller.lastIssues).toEqual(issues);
   err.mockRestore();
 });
+
+const failingEngine = (startImpl: () => Promise<unknown>) => ({
+  initStorage: vi.fn().mockResolvedValue(undefined),
+  start: vi.fn(startImpl),
+  configure: vi.fn().mockResolvedValue({}),
+  stop: vi.fn(),
+  getMessageHandler: vi.fn(),
+  openAssistant: vi.fn(),
+  onAssistantCreateRule: {} as any,
+});
+
+test("a rejected apply doesn't block the next apply", async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let n = 0;
+  const engine = failingEngine(async () => {
+    if (n++ === 0) throw new Error('start exploded');
+    return {};
+  });
+  const controller = new EngineController(engine as any);
+  const first = await controller.apply(DEFAULT_SETTINGS);
+  expect(first).toEqual([{ kind: 'engine', message: 'start exploded' }]);
+  const second = await controller.apply(DEFAULT_SETTINGS);
+  expect(second).toEqual([]);
+  expect(engine.start).toHaveBeenCalledTimes(2);
+  err.mockRestore();
+});
+
+test('ready resolves after a failed first apply', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const controller = new EngineController(failingEngine(async () => { throw new Error('nope'); }) as any);
+  await controller.apply(DEFAULT_SETTINGS);
+  await expect(controller.ready).resolves.toBeUndefined();
+  expect(controller.lastIssues).toEqual([{ kind: 'engine', message: 'nope' }]);
+  err.mockRestore();
+});

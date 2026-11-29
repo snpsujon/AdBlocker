@@ -1,6 +1,6 @@
 /** A problem reported by the filtering engine (returned, never thrown, by start/configure). */
 export type EngineIssue = {
-  kind: 'staticFilters' | 'dynamicRules' | 'cspRules' | 'sessionRules' | 'limit';
+  kind: 'staticFilters' | 'dynamicRules' | 'cspRules' | 'sessionRules' | 'limit' | 'engine';
   message: string;
 };
 
@@ -8,4 +8,11 @@ export type EngineIssue = {
 export interface RuleError {
   line: number;
   message: string;
+}
+
+const USER_VISIBLE: readonly EngineIssue['kind'][] = ['engine', 'limit', 'dynamicRules', 'staticFilters'];
+
+/** Drops list-internal kinds (cspRules/sessionRules): console-only, not actionable for the user. */
+export function userVisibleIssues(issues: EngineIssue[]): EngineIssue[] {
+  return issues.filter((i) => USER_VISIBLE.includes(i.kind));
 }
