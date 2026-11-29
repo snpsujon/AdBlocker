@@ -1,0 +1,196 @@
+import {
+  FEED_MAX_BYTES,
+  canonicalFeedBody,
+  isNetworkRule,
+  sanitiseRules,
+  sha256Hex,
+  type FeedFile,
+} from '../shared/feed';
+import type { EngineIssue } from '../shared/types';
+import { RULESET_PRIORITY } from './budget';
+import { toEngineCustomFilter, type EngineCustomFilter } from './engine';
+
+export type FeedCheck = { ok: true; feed: FeedFile; droppedRules: number } | { ok: false; reason: string };
+
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+export async function validateFeed(bodyText: string, expectedVersion: string): Promise<FeedCheck> {
+  if (new TextEncoder().encode(bodyText).length > FEED_MAX_BYTES) return { ok: false, reason: 'feed too large' };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(bodyText);
+  } catch {
+    return { ok: false, reason: 'feed is not valid JSON' };
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, reason: 'feed has the wrong shape' };
+  const o = raw as Record<string, unknown>;
+  if (o.schema !== 1) return { ok: false, reason: 'unsupported feed schema' };
+  if (typeof o.version !== 'string' || typeof o.generatedAt !== 'string' || typeof o.sha256 !== 'string') {
+    return { ok: false, reason: 'feed has the wrong shape' };
+  }
+  if (typeof o.lists !== 'object' || o.lists === null || Array.isArray(o.lists) || !isStringArray(o.hotfixes)) {
+    return { ok: false, reason: 'feed has the wrong shape' };
+  }
+  const lists = o.lists as Record<string, unknown>;
+  for (const k of Object.keys(lists)) {
+    if (!isStringArray(lists[k])) return { ok: false, reason: 'feed has the wrong shape' };
+  }
+  if (o.version !== expectedVersion) return { ok: false, reason: 'feed version mismatch' };
+  const received = {
+    schema: 1 as const,
+    version: o.version,
+    generatedAt: o.generatedAt,
+    lists: lists as Record<string, string[]>,
+    hotfixes: o.hotfixes,
+  };
+  if ((await sha256Hex(canonicalFeedBody(received))) !== o.sha256) return { ok: false, reason: 'feed checksum mismatch' };
+
+  let droppedRules = 0;
+  const clean: Record<string, string[]> = {};
+  for (const k of Object.keys(received.lists)) {
+    const r = sanitiseRules(received.lists[k]);
+    clean[k] = r.rules;
+    droppedRules += r.dropped;
+  }
+  const hot = sanitiseRules(received.hotfixes);
+  droppedRules += hot.dropped;
+  return { ok: true, droppedRules, feed: { ...received, lists: clean, hotfixes: hot.rules, sha256: o.sha256 } };
+}
+
+export interface Overlay {
+  filters: EngineCustomFilter[];
+  droppedNetwork: number;
+  issues?: EngineIssue[];
+}
+
+const DEFAULT_NETWORK_CAP = 5000;
+
+export function buildOverlay(
+  feed: FeedFile,
+  enabledListIds: number[],
+  opts: { networkCap?: number; includeNetwork?: boolean } = {},
+): Overlay {
+  const includeNetwork = opts.includeNetwork ?? true;
+  let remaining = opts.networkCap ?? DEFAULT_NETWORK_CAP;
+  let droppedNetwork = 0;
+
+  const rank = (id: number): number => {
+    const i = RULESET_PRIORITY.indexOf(id);
+    return i === -1 ? RULESET_PRIORITY.length : i;
+  };
+  const ids = [...new Set(enabledListIds)]
+    .filter((id) => Array.isArray(feed.lists[String(id)]))
+    .sort((a, b) => rank(a) - rank(b) || a - b);
+
+  const sources: { filterId: number; rules: string[] }[] = [
+    { filterId: 199999, rules: feed.hotfixes },
+    ...ids.map((id) => ({ filterId: 100000 + id, rules: feed.lists[String(id)] })),
+  ];
+
+  const filters: EngineCustomFilter[] = [];
+  for (const src of sources) {
+    const kept: string[] = [];
+    for (const rule of src.rules) {
+      if (isNetworkRule(rule)) {
+        if (!includeNetwork) continue;
+        if (remaining > 0) {
+          remaining--;
+          kept.push(rule);
+        } else {
+          droppedNetwork++;
+        }
+      } else {
+        kept.push(rule);
+      }
+    }
+    if (kept.length > 0) filters.push(toEngineCustomFilter(src.filterId, kept));
+  }
+  // Hotfixes claim the network cap first but are emitted last (list diffs, then hotfixes).
+  filters.sort((a, b) => Number(a.filterId === 199999) - Number(b.filterId === 199999));
+  return { filters, droppedNetwork };
+}
+
+export interface StoredUpdates {
+  version: string;
+  feed: FeedFile | null;
+  lastAttempt: number;
+  lastSuccess: number;
+}
+
+export interface UpdaterDeps {
+  baseUrl: string;
+  version: string;
+  now(): number;
+  fetchText(url: string): Promise<{ status: number; text: string }>;
+  store: { get(): Promise<StoredUpdates | undefined>; set(v: StoredUpdates): Promise<void> };
+}
+
+const HOUR = 3600_000;
+
+type FetchResult = { changed: boolean; issue?: EngineIssue };
+
+export class RuleUpdater {
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly deps: UpdaterDeps) {}
+
+  private async load(): Promise<StoredUpdates> {
+    const s = await this.deps.store.get();
+    const v = this.deps.version;
+    if (!s) return { version: v, feed: null, lastAttempt: 0, lastSuccess: 0 };
+    if (s.version !== v) return { version: v, feed: null, lastAttempt: s.lastAttempt, lastSuccess: s.lastSuccess };
+    return s;
+  }
+
+  async current(): Promise<FeedFile | null> {
+    return (await this.load()).feed;
+  }
+
+  async shouldFetchOnBoot(): Promise<boolean> {
+    const s = await this.load();
+    const now = this.deps.now();
+    return now - s.lastAttempt > HOUR && now - s.lastSuccess > 6 * HOUR;
+  }
+
+  async lastSuccess(): Promise<number | null> {
+    const s = await this.load();
+    return s.lastSuccess > 0 ? s.lastSuccess : null;
+  }
+
+  fetchNow(): Promise<FetchResult> {
+    const run = this.chain.then(
+      () => this.doFetch(),
+      () => this.doFetch(),
+    );
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async doFetch(): Promise<FetchResult> {
+    const { deps } = this;
+    const prev = await this.load();
+    const attempt = { ...prev, lastAttempt: deps.now() };
+    let res: { status: number; text: string };
+    try {
+      res = await deps.fetchText(`${deps.baseUrl}/feed/v1/${deps.version}.json`);
+    } catch {
+      await deps.store.set(attempt);
+      return { changed: false };
+    }
+    if (res.status === 404) {
+      await deps.store.set({ ...attempt, feed: null });
+      return { changed: prev.feed !== null };
+    }
+    if (res.status !== 200) {
+      await deps.store.set(attempt);
+      return { changed: false };
+    }
+    const check = await validateFeed(res.text, deps.version);
+    if (!check.ok) {
+      await deps.store.set(attempt);
+      return { changed: false, issue: { kind: 'updates', message: `Rule update rejected: ${check.reason}` } };
+    }
+    await deps.store.set({ ...attempt, feed: check.feed, lastSuccess: deps.now() });
+    return { changed: prev.feed?.sha256 !== check.feed.sha256 };
+  }
+}

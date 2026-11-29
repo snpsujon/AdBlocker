@@ -1,6 +1,6 @@
 /** A problem reported by the filtering engine (returned, never thrown, by start/configure). */
 export type EngineIssue = {
-  kind: 'staticFilters' | 'dynamicRules' | 'cspRules' | 'sessionRules' | 'limit' | 'engine';
+  kind: 'staticFilters' | 'dynamicRules' | 'cspRules' | 'sessionRules' | 'limit' | 'engine' | 'updates';
   message: string;
 };
 
