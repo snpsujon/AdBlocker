@@ -33,6 +33,20 @@ export async function zipDist(distDir: string, outFile: string): Promise<void> {
   await writeFile(outFile, zipSync(files, { level: 6 }));
 }
 
+/** Zips dist/filters/filter_<id>.txt at the archive root: the baseline the feed builder diffs against. */
+export async function zipSnapshot(distDir: string, outFile: string): Promise<void> {
+  const files: Zippable = {};
+  const dir = path.join(distDir, 'filters');
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isFile() && /^filter_\d+\.txt$/.test(entry.name)) {
+      files[entry.name] = new Uint8Array(await readFile(path.join(dir, entry.name)));
+    }
+  }
+  if (Object.keys(files).length === 0) throw new Error(`${dir} has no filter_<id>.txt files`);
+  await mkdir(path.dirname(outFile), { recursive: true });
+  await writeFile(outFile, zipSync(files, { level: 6 }));
+}
+
 /** Throws unless build-info JSON text (or undefined when missing) says the last build was production. */
 export function assertProductionBuild(buildInfo: string | undefined): void {
   const msg = 'dist/ is a development build - run pnpm release';
@@ -52,6 +66,9 @@ async function main(): Promise<void> {
   const outFile = path.join('release', `adblocker-${pkg.version}.zip`);
   await zipDist('dist', outFile);
   console.log(`Wrote ${outFile}`);
+  const snapFile = path.join('release', `filters-snapshot-${pkg.version}.zip`);
+  await zipSnapshot('dist', snapFile);
+  console.log(`Wrote ${snapFile}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

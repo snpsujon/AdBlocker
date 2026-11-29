@@ -6,3 +6,6 @@ build-cache/
 
 smoke-output/
 dist-smoke/
+
+public-feed/
+feed-snapshots/

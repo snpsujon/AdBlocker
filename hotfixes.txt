@@ -1,0 +1,5 @@
+! Hotfix rules, shipped to every install through the background rule feed.
+! Use this for a quick fix between releases (a site that broke, a new nag to hide).
+! One rule per line, same syntax as Custom rules; JavaScript rules are rejected
+! (the build fails with the offending line number).
+! Test a rule in Settings -> Custom rules first.

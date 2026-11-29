@@ -15,6 +15,7 @@
     "build": "tsx scripts/build.ts",
     "package": "tsx scripts/package.ts",
     "release": "tsx scripts/build.ts --production && tsx scripts/package.ts",
+    "feed": "tsx scripts/build-feed.ts",
     "smoke": "tsx scripts/smoke.ts",
     "icons": "tsx scripts/render-icons.ts"
   },

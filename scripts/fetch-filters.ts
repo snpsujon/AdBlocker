@@ -1,5 +1,6 @@
 import { access, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { convertFilters } from '@adguard/dnr-converter/cli';
 import { copyWar } from '@adguard/tswebextension/cli';
 import { getFilterName } from '@adguard/tswebextension/mv3/utils';
@@ -18,8 +19,12 @@ const WAR_REDIRECTS_DIR = `${WAR_DIR}/redirects`;
 const RESOURCES_DIR = '/web-accessible-resources/redirects';
 const LOCAL_SCRIPT_RULES = 'build-cache/local-script-rules.js';
 
+export function filterTextUrl(id: number): string {
+  return `${BASE_URL}/filters/${id}.txt`;
+}
+
 /** Download a URL as text; abort on non-200 or empty body so a partial list never ships. */
-async function download(url: string): Promise<string> {
+export async function download(url: string): Promise<string> {
   const res = await fetch(url);
   if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status}): ${url}`);
   const body = await res.text();
@@ -62,7 +67,7 @@ async function main(): Promise<void> {
   await writeFile(path.join(FILTERS_DIR, 'filters.json'), metadataText);
 
   for (const { id } of FILTER_CATALOG) {
-    const url = `${BASE_URL}/filters/${id}.txt`;
+    const url = filterTextUrl(id);
     console.info(`Downloading ${url}`);
     await writeFile(path.join(FILTERS_DIR, getFilterName(id)), await download(url));
   }
@@ -122,7 +127,9 @@ async function main(): Promise<void> {
   console.info(`Done: ${FILTER_CATALOG.length} filters, ${redirects.length} redirect resources.`);
 }
 
-main().catch(err => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(err => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
-import { zipDist, assertProductionBuild, isPackagedTopLevel } from '../../scripts/package';
+import { zipDist, zipSnapshot, assertProductionBuild, isPackagedTopLevel } from '../../scripts/package';
 
 test('zips dist contents at the archive root with no dist/ prefix', async () => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'zipdist-'));
@@ -57,4 +57,24 @@ test('assertProductionBuild accepts production, rejects development or missing',
   expect(() => assertProductionBuild('{"mode":"development"}')).toThrow(/pnpm release/);
   expect(() => assertProductionBuild(undefined)).toThrow(/pnpm release/);
   expect(() => assertProductionBuild('not json')).toThrow(/pnpm release/);
+});
+
+test('zipSnapshot stores only filters/filter_*.txt at the zip root', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'zipsnap-'));
+  try {
+    const dist = path.join(tmp, 'dist');
+    await mkdir(path.join(dist, 'filters', 'declarative'), { recursive: true });
+    await writeFile(path.join(dist, 'manifest.json'), '{}');
+    await writeFile(path.join(dist, 'filters', 'filter_2.txt'), '||a^');
+    await writeFile(path.join(dist, 'filters', 'filter_14.txt'), '||b^');
+    await writeFile(path.join(dist, 'filters', 'filters.json'), '{}');
+    await writeFile(path.join(dist, 'filters', 'declarative', 'filter_9.txt'), 'x');
+    const out = path.join(tmp, 'out', 's.zip');
+    await zipSnapshot(dist, out);
+    const entries = unzipSync(new Uint8Array(await readFile(out)));
+    expect(Object.keys(entries).sort()).toEqual(['filter_14.txt', 'filter_2.txt']);
+    expect(Buffer.from(entries['filter_2.txt']).toString()).toBe('||a^');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });
