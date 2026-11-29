@@ -33,6 +33,7 @@ higher than the published one. To ship it:
 | `storage`, `unlimitedStorage` | Store settings and the bundled filter data locally. |
 | `alarms` | Periodic roll-up of blocked-request statistics. |
 | `contextMenus` | "Block this element" context-menu entry. |
+| `cookies` | Filter lists include `$cookie` rules that remove or shorten tracking cookies; the engine needs the cookies API to apply them. No cookie data leaves the browser. |
 
 Single-purpose statement: blocks ads, trackers, cookie banners and distractions on web pages. No data is collected (see `docs/privacy-policy.md`).
 

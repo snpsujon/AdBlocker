@@ -22,6 +22,7 @@ _Last updated: 2026-11-30_
 | `storage`, `unlimitedStorage` | Save your settings and the bundled filter data in the browser. |
 | `alarms` | Periodically roll up the blocked-request statistics stored locally. |
 | `contextMenus` | Add the "Block this element" right-click entry. |
+| `cookies` | Apply filter-list rules that strip or shorten tracking cookies (`$cookie` rules). Cookies are never read out or sent anywhere. |
 
 ## Open source
 

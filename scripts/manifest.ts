@@ -24,7 +24,7 @@ export function buildManifest(opts: { version: string; rulesetIds: number[] }): 
     background: { service_worker: 'background.js' },
     permissions: [
       'declarativeNetRequest', 'declarativeNetRequestFeedback', 'storage', 'unlimitedStorage',
-      'scripting', 'tabs', 'webNavigation', 'webRequest', 'alarms', 'contextMenus',
+      'scripting', 'tabs', 'webNavigation', 'webRequest', 'alarms', 'contextMenus', 'cookies',
     ],
     host_permissions: ['<all_urls>'],
     declarative_net_request: {

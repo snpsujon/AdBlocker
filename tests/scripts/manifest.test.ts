@@ -10,11 +10,10 @@ test('builds an MV3 manifest with engine requirements', () => {
   expect(m.host_permissions).toEqual(['<all_urls>']);
   expect(m.permissions).toEqual(expect.arrayContaining([
     'declarativeNetRequest', 'declarativeNetRequestFeedback', 'storage', 'unlimitedStorage',
-    'scripting', 'tabs', 'webNavigation', 'webRequest', 'alarms', 'contextMenus',
+    'scripting', 'tabs', 'webNavigation', 'webRequest', 'alarms', 'contextMenus', 'cookies',
   ]));
   // M4: redundant with <all_urls> host access.
   expect(m.permissions).not.toContain('activeTab');
-  expect(m.permissions).not.toContain('cookies');
   expect(m.permissions).not.toContain('privacy');
   expect(m.declarative_net_request!.rule_resources).toEqual([
     { id: 'ruleset_2', enabled: false, path: 'filters/declarative/ruleset_2/ruleset_2.json' },

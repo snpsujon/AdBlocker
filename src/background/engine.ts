@@ -70,7 +70,7 @@ const listAt = (obj: unknown, section: string, key: string): unknown[] => {
   return Array.isArray(v) ? v : [];
 };
 
-/** Flattens a start/configure result into issues; every issue is also console.error'd. */
+/** Flattens a start/configure result into issues; every issue is also logged (cspRules at info level). */
 export function summarizeResult(r: unknown): EngineIssue[] {
   const sources: [string, string, EngineIssue['kind']][] = [
     ['staticFiltersStatus', 'errors', 'staticFilters'],
@@ -82,7 +82,10 @@ export function summarizeResult(r: unknown): EngineIssue[] {
   const issues: EngineIssue[] = [];
   for (const [section, key, kind] of sources) {
     for (const e of listAt(r, section, key)) {
-      console.error(`[engine] ${section}.${key}:`, e);
+      // cspRules errors are $csp exceptions in AdGuard's own lists that the engine skips by design:
+      // expected and not actionable, so they stay off chrome://extensions' Errors page.
+      const log = kind === 'cspRules' ? console.info : console.error;
+      log(`[engine] ${section}.${key}:`, e);
       issues.push({ kind, message: messageOf(e) });
     }
   }
