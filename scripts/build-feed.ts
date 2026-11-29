@@ -41,12 +41,16 @@ function dropReason(d: FeedRuleDrop): string {
 /** Pure: diffs each list against its release snapshot and validates hotfixes. */
 export async function buildFeedFile(
   opts: BuildFeedOptions,
-): Promise<{ feed: FeedFile; hotfixErrors: string[] }> {
+): Promise<{ feed: FeedFile; hotfixErrors: string[]; missingSnapshots: number[] }> {
   const lists: Record<string, string[]> = {};
+  const missingSnapshots: number[] = [];
   for (const key of Object.keys(opts.current)) {
     const id = Number(key);
     const snap = opts.snapshot[id];
-    if (snap === undefined) continue; // no baseline for this list in the release: nothing to diff against
+    if (snap === undefined) {
+      missingSnapshots.push(id); // no baseline for this list in the release: nothing to diff against
+      continue;
+    }
     const { rules } = sanitiseRules(addedRules(opts.current[id], snap));
     if (rules.length > 0) lists[String(id)] = rules;
   }
@@ -57,14 +61,18 @@ export async function buildFeedFile(
 
   const body = { schema: 1 as const, version: opts.version, generatedAt: opts.generatedAt, lists, hotfixes };
   const feed: FeedFile = { ...body, sha256: await sha256Hex(canonicalFeedBody(body)) };
-  return { feed, hotfixErrors };
+  return { feed, hotfixErrors, missingSnapshots };
 }
 
 async function main(): Promise<void> {
   const versions = (await readdir(SNAPSHOT_DIR, { withFileTypes: true }).catch(() => []))
     .filter((e) => e.isDirectory())
     .map((e) => e.name);
-  if (versions.length === 0) throw new Error(`No snapshots found under ${SNAPSHOT_DIR}/<version>/`);
+  if (versions.length === 0) {
+    // M8: before the first release there is nothing to diff against; not an error.
+    console.warn(`No snapshots found under ${SNAPSHOT_DIR}/<version>/; no feed written`);
+    return;
+  }
 
   const current: Record<number, string> = {};
   for (const { id } of FILTER_CATALOG) current[id] = await download(filterTextUrl(id));
@@ -79,7 +87,10 @@ async function main(): Promise<void> {
       const text = await readFile(path.join(SNAPSHOT_DIR, version, `filter_${id}.txt`), 'utf8').catch(() => undefined);
       if (text !== undefined) snapshot[id] = text;
     }
-    const { feed, hotfixErrors } = await buildFeedFile({ version, generatedAt, current, snapshot, hotfixesText });
+    const { feed, hotfixErrors, missingSnapshots } = await buildFeedFile({ version, generatedAt, current, snapshot, hotfixesText });
+    for (const id of missingSnapshots) {
+      console.warn(`${version}: no snapshot for list ${id} (${SNAPSHOT_DIR}/${version}/filter_${id}.txt); its additions are not published`);
+    }
     for (const e of hotfixErrors) console.error(`hotfixes.txt ${e}`);
     if (hotfixErrors.length > 0) failed = true;
 

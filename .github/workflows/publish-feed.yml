@@ -1,7 +1,7 @@
 name: Publish rule feed
 
-# Publishes feed/v1/<version>.json for the 3 newest releases to GitHub Pages: what each release
-# shipped (its filters-snapshot zip) versus today's AdGuard lists, plus hotfixes.txt.
+# Publishes feed/v1/<version>.json for the 3 newest published (non-draft, non-prerelease) releases to
+# GitHub Pages: what each release shipped (its filters-snapshot zip) versus today's AdGuard lists, plus hotfixes.txt.
 on:
   schedule:
     - cron: '17 */6 * * *'
@@ -33,27 +33,47 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Download release snapshots (3 newest releases)
+      - name: Download release snapshots (3 newest published releases)
+        id: snapshots
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p feed-snapshots
-          for tag in $(gh release list --limit 3 --json tagName --jq '.[].tagName'); do
+          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 3 --json tagName --jq '.[].tagName')
+          if [ -z "$tags" ]; then
+            # Before the first release there is nothing to diff against: skip without failing or deploying.
+            echo "::warning::No published releases yet; nothing to publish"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for tag in $tags; do
             version="${tag#v}"
             dir="feed-snapshots/${version}"
-            mkdir -p "$dir"
-            if gh release download "$tag" --pattern 'filters-snapshot-*.zip' --dir "$dir"; then
-              unzip -q -o "$dir"/filters-snapshot-*.zip -d "$dir"
-              rm -f "$dir"/filters-snapshot-*.zip
-            else
-              echo "::warning::Release $tag has no filters-snapshot zip; no feed for that version"
-              rmdir "$dir" 2>/dev/null || true
+            assets=$(gh release view "$tag" --json assets --jq '[.assets[].name | select(test("^filters-snapshot-.*[.]zip$"))]')
+            count=$(jq 'length' <<<"$assets")
+            if [ "$count" -ne 1 ]; then
+              echo "::error::Release $tag must have exactly one filters-snapshot-*.zip asset (found $count: $(jq -c . <<<"$assets"))"
+              exit 1
             fi
+            name=$(jq -r '.[0]' <<<"$assets")
+            mkdir -p "$dir"
+            gh release download "$tag" --pattern "$name" --dir "$dir"
+            unzip -q -o "$dir/$name" -d "$dir"
+            rm -f "$dir/$name"
           done
-      - run: pnpm feed
-      - uses: actions/upload-pages-artifact@v3
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      - name: Typecheck and test the feed builder
+        if: steps.snapshots.outputs.found == 'true'
+        run: |
+          pnpm typecheck
+          pnpm test tests/shared/feed.test.ts tests/scripts
+      - if: steps.snapshots.outputs.found == 'true'
+        run: pnpm feed
+      - if: steps.snapshots.outputs.found == 'true'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: public-feed
       - id: deployment
+        if: steps.snapshots.outputs.found == 'true'
         uses: actions/deploy-pages@v4

@@ -63,3 +63,8 @@ test('reports every hotfix line sanitising drops, with the reason (I2)', async (
   expect(hotfixErrors[2]).toMatch(/^line 4: ## /);
   expect(hotfixErrors[3]).toMatch(/^line 5: .*control or line-break character/);
 });
+
+test('reports lists that have no snapshot for the version (T3)', async () => {
+  const { missingSnapshots } = await buildFeedFile({ ...base, current: { 2: '||a^\n', 9: '||b^\n' }, snapshot: { 2: '' }, hotfixesText: '' });
+  expect(missingSnapshots).toEqual([9]);
+});
