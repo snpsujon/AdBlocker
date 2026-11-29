@@ -6,7 +6,7 @@
     "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "types": ["chrome", "vitest/globals"],
+    "types": ["chrome", "node", "vitest/globals"],
     "skipLibCheck": true,
     "noEmit": true,
     "resolveJsonModule": true,
