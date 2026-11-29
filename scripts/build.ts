@@ -4,6 +4,7 @@ import { build, type Plugin } from 'esbuild';
 import { EXTENSION_NAME } from '../src/shared/brand';
 import { FILTER_CATALOG } from '../src/shared/filters';
 import { findBrandLeaks, rebrandAssistant } from './assistant-brand';
+import { isRealDist } from './build-out';
 import { buildManifest } from './manifest';
 
 /** BUILD_OUT lets scripts/smoke.ts build into dist-smoke/ without touching the real dist/. */
@@ -138,7 +139,7 @@ async function main(): Promise<void> {
   await writeFile(path.join(DIST, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
   // package.ts checks this marker for the real dist/; an alternate output dir (smoke) must not touch it.
-  if (DIST === 'dist') await writeFile('build-cache/build-info.json', JSON.stringify({ mode: production ? 'production' : 'development', builtAt: new Date().toISOString() }));
+  if (isRealDist(DIST)) await writeFile('build-cache/build-info.json', JSON.stringify({ mode: production ? 'production' : 'development', builtAt: new Date().toISOString() }));
 
   console.log(`Built ${DIST}/ (${production ? 'production' : 'development'})`);
 }
