@@ -119,8 +119,15 @@ test('getPopupState calls pageCount at most once per 5s per tab', async () => {
   expect(deps.pageCount).toHaveBeenCalledTimes(3);
 });
 
-test('openPicker is a stub returning ok', async () => {
-  expect(await createRouter(makeDeps() as any)(app({ type: 'openPicker', tabId: 1 }), {})).toEqual({ ok: true });
+test('openPicker calls startPicker and returns ok', async () => {
+  const startPicker = vi.fn(async () => {});
+  expect(await createRouter(makeDeps({ startPicker }) as any)(app({ type: 'openPicker', tabId: 1 }), {})).toEqual({ ok: true });
+  expect(startPicker).toHaveBeenCalledWith(1);
+});
+
+test('openPicker errors propagate', async () => {
+  const startPicker = vi.fn(async () => { throw new Error('boom'); });
+  await expect(createRouter(makeDeps({ startPicker }) as any)(app({ type: 'openPicker', tabId: 1 }), {})).rejects.toThrow('boom');
 });
 
 test('unknown app message type rejects', async () => {

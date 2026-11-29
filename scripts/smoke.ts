@@ -188,6 +188,30 @@ async function probeOptions(context: BrowserContext, extensionId: string, origin
   await page.close();
 }
 
+/** Element picker: openPicker (from an extension page) makes the engine assistant appear in the target tab. */
+async function probePicker(context: BrowserContext, extensionId: string, origin: string): Promise<void> {
+  const target = await context.newPage();
+  await target.goto(`${origin}/?picker=1`, { waitUntil: 'load' });
+  const ext = await context.newPage();
+  await ext.goto(`chrome-extension://${extensionId}/options.html#general`);
+  const url = `${origin}/?picker=1`;
+  const res = await ext.evaluate(
+    `chrome.tabs.query({ url: ${JSON.stringify(url)} }).then((tabs) => chrome.runtime.sendMessage({ ns: 'app', type: 'openPicker', tabId: tabs[0].id }))`,
+  );
+  check('picker: openPicker returns ok', JSON.stringify(res) === '{"ok":true}', JSON.stringify(res));
+  // The assistant's element selector draws four absolutely positioned border <div>s over the page.
+  const overlays = `document.querySelectorAll('div[style*="position: absolute"]').length`;
+  let n = 0;
+  for (let i = 0; i < 20 && n < 4; i++) {
+    n = (await target.evaluate(overlays)) as number;
+    if (n < 4) await target.waitForTimeout(250);
+  }
+  check('picker: assistant selection overlay appears in the page', n >= 4, `overlay divs=${n}`);
+  // Not automated: picking an element and the resulting onAssistantCreateRule (covered by unit tests).
+  await ext.close();
+  await target.close();
+}
+
 async function main(): Promise<void> {
   const server = await startServer();
   const origin = `http://${HOST}:${(server.address() as AddressInfo).port}`;
@@ -252,6 +276,7 @@ async function main(): Promise<void> {
 
     await probePopup(context, extensionId);
     await probeOptions(context, extensionId, origin);
+    await probePicker(context, extensionId, origin);
 
     const unexpected = workerErrors.filter((e) => !e.startsWith('[engine] '));
     check('no unexpected service worker console errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 2000));

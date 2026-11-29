@@ -3,6 +3,7 @@ import { getRegistrableDomain } from '../shared/domain';
 import { validateCustomRules } from '../shared/rules';
 import { mergeSettings, type Settings } from '../shared/settings';
 import { userVisibleIssues, type EngineIssue } from '../shared/types';
+import { createSettingsMutator, type SettingsMutator } from './mutator';
 import { isSiteEnabled, setSiteEnabled } from './allowlist';
 
 export interface RouterDeps {
@@ -18,6 +19,9 @@ export interface RouterDeps {
   /** True only for messages from our own extension pages. */
   isTrustedSender: (sender: chrome.runtime.MessageSender) => boolean;
   now?: () => number;
+  /** Shared with the picker so every settings write is serialised. Built from the deps above if omitted. */
+  mutator?: SettingsMutator;
+  startPicker?: (tabId: number) => Promise<void>;
 }
 
 // getMatchedRules is rate-limited by Chrome; query a given tab at most once per window.
@@ -43,19 +47,18 @@ export function createRouter(
     }
   };
 
-  // All read-modify-write handlers run one at a time; a rejection does not poison the chain.
-  let queue: Promise<unknown> = Promise.resolve();
-  const serialised = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = queue.then(fn);
-    queue = run.catch(() => undefined);
-    return run;
-  };
-
-  const persistAndApply = async (next: Settings): Promise<UpdateResult> => {
-    await deps.saveSettings(next);
-    pageCache.clear();
-    const issues = await deps.apply(next);
-    return { settings: next, issues: userVisibleIssues(issues), ruleErrors: [] };
+  const shared = deps.mutator ?? createSettingsMutator({
+    loadSettings: deps.loadSettings,
+    saveSettings: deps.saveSettings,
+    apply: deps.apply,
+    afterApply: deps.applyBadge,
+  });
+  const mutate: SettingsMutator['mutate'] = async (fn) => {
+    try {
+      return await shared.mutate(fn);
+    } finally {
+      pageCache.clear();
+    }
   };
 
   const handle = async (req: AppRequest): Promise<unknown> => {
@@ -79,25 +82,19 @@ export function createRouter(
         return state;
       }
       case 'setSiteEnabled':
-        return serialised(async () => {
-          const s = await deps.loadSettings();
-          return persistAndApply(setSiteEnabled(s, req.domain, req.enabled));
-        });
+        return mutate((s) => setSiteEnabled(s, req.domain, req.enabled));
       case 'updateSettings':
-        return serialised(async () => {
-        const s = await deps.loadSettings();
-        const patch = (req.patch ?? {}) as Record<string, unknown>;
-        if ('customRules' in patch) {
-          const ruleErrors = validateCustomRules(typeof patch.customRules === 'string' ? patch.customRules : '');
-          if (ruleErrors.length > 0) return { settings: s, issues: [], ruleErrors } satisfies UpdateResult;
-        }
-        const next = mergeSettings({ ...s, ...patch });
-        const result = await persistAndApply(next);
-        await deps.applyBadge(next);
-        return result;
+        return mutate((s) => {
+          const patch = (req.patch ?? {}) as Record<string, unknown>;
+          if ('customRules' in patch) {
+            const ruleErrors = validateCustomRules(typeof patch.customRules === 'string' ? patch.customRules : '');
+            if (ruleErrors.length > 0) return { settings: s, issues: [], ruleErrors } satisfies UpdateResult;
+          }
+          return mergeSettings({ ...s, ...patch });
         });
       case 'openPicker':
-        return { ok: true }; // wired to the engine assistant in Task 10
+        await deps.startPicker?.(req.tabId);
+        return { ok: true };
       default:
         throw new Error(`unknown app message: ${String((req as { type?: unknown }).type)}`);
     }

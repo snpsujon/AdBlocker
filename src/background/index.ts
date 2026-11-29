@@ -4,6 +4,8 @@ import { EngineController } from './engine';
 import { StatsTracker, applyBadgeSetting, makeIsAllowRule } from './stats';
 import { loadSettings, saveSettings } from './storage';
 import { createRouter } from './router';
+import { createSettingsMutator } from './mutator';
+import { createPicker } from './picker';
 import type { Settings } from '../shared/settings';
 
 const engine = new TsWebExtension('/web-accessible-resources/redirects');
@@ -85,6 +87,33 @@ Object.defineProperties(self, {
   __engineReady: { get: () => controller.ready },
 });
 
+// One serialised write path shared by the router and the element picker (no lost updates).
+const mutator = createSettingsMutator({
+  loadSettings,
+  saveSettings,
+  apply: applyAndRefresh,
+  afterApply: applyBadgeSetting,
+});
+const picker = createPicker({ mutate: mutator.mutate, openAssistant: (tabId) => engine.openAssistant(tabId) });
+
+engine.onAssistantCreateRule.subscribe((rule) => {
+  controller.ready
+    .then(() => picker.onPickerRule(rule))
+    .catch((e: unknown) => console.error('[picker] failed to save picked rule:', e));
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({ id: 'block-element', title: 'Block this element', contexts: ['all'] }, () => {
+    if (chrome.runtime.lastError) console.error('[picker] context menu failed:', chrome.runtime.lastError.message);
+  });
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== 'block-element' || tab?.id === undefined) return;
+  controller.ready
+    .then(() => picker.startPicker(tab.id as number))
+    .catch((e: unknown) => console.error('[picker] failed to open picker:', e));
+});
+
 const router = createRouter({
   ready: controller.ready,
   loadSettings,
@@ -94,6 +123,8 @@ const router = createRouter({
   pageCount: (tabId) => tracker.pageCount(tabId),
   total: () => tracker.total(),
   applyBadge: applyBadgeSetting,
+  mutator,
+  startPicker: picker.startPicker,
   isTrustedSender: (sender) => sender.id === chrome.runtime.id && !!sender.url?.startsWith(chrome.runtime.getURL('')),
 });
 
