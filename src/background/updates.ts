@@ -46,8 +46,9 @@ export async function validateFeed(bodyText: string, expectedVersion: string): P
   if ((await sha256Hex(canonicalFeedBody(received))) !== o.sha256) return { ok: false, reason: 'feed checksum mismatch' };
 
   let droppedRules = 0;
-  const clean: Record<string, string[]> = {};
+  const clean: Record<string, string[]> = Object.create(null);
   for (const k of Object.keys(received.lists)) {
+    if (!/^\d{1,6}$/.test(k)) continue;
     const r = sanitiseRules(received.lists[k]);
     clean[k] = r.rules;
     droppedRules += r.dropped;
@@ -127,6 +128,17 @@ export interface UpdaterDeps {
 
 const HOUR = 3600_000;
 
+function validStored(s: unknown): s is StoredUpdates {
+  if (typeof s !== 'object' || s === null) return false;
+  const o = s as Record<string, unknown>;
+  if (typeof o.version !== 'string') return false;
+  if (!Number.isFinite(o.lastAttempt) || !Number.isFinite(o.lastSuccess)) return false;
+  if (o.feed === null) return true;
+  if (typeof o.feed !== 'object' || o.feed === undefined) return false;
+  const f = o.feed as Record<string, unknown>;
+  return typeof f.lists === 'object' && f.lists !== null && !Array.isArray(f.lists) && isStringArray(f.hotfixes);
+}
+
 type FetchResult = { changed: boolean; issue?: EngineIssue };
 
 export class RuleUpdater {
@@ -138,7 +150,8 @@ export class RuleUpdater {
     const s = await this.deps.store.get();
     const v = this.deps.version;
     if (!s) return { version: v, feed: null, lastAttempt: 0, lastSuccess: 0 };
-    if (s.version !== v) return { version: v, feed: null, lastAttempt: s.lastAttempt, lastSuccess: s.lastSuccess };
+    if (!validStored(s)) return { version: v, feed: null, lastAttempt: 0, lastSuccess: 0 };
+    if (s.version !== v) return { version: v, feed: null, lastAttempt: s.lastAttempt, lastSuccess: 0 };
     return s;
   }
 
@@ -154,7 +167,7 @@ export class RuleUpdater {
 
   async lastSuccess(): Promise<number | null> {
     const s = await this.load();
-    return s.lastSuccess > 0 ? s.lastSuccess : null;
+    return s.feed !== null && s.lastSuccess > 0 ? s.lastSuccess : null;
   }
 
   fetchNow(): Promise<FetchResult> {

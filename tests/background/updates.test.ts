@@ -41,6 +41,38 @@ describe('validateFeed', () => {
   });
 });
 
+describe('validateFeed hardening', () => {
+  it('rejects wrong-typed shapes', async () => {
+    const f = await makeFeed();
+    const bad = [
+      { ...f, lists: { '2': [1] } },
+      { ...f, lists: { '2': [['x']] } },
+      { ...f, lists: [] },
+      { ...f, hotfixes: undefined },
+    ];
+    for (const b of bad) expect((await validateFeed(JSON.stringify(b), '0.1.0')).ok).toBe(false);
+  });
+  it('ignores a __proto__ list key without touching prototypes', async () => {
+    const base = {
+      schema: 1 as const,
+      version: '0.1.0',
+      generatedAt: 'x',
+      lists: JSON.parse('{"__proto__":["||p^"],"2":["||n1^"]}') as Record<string, string[]>,
+      hotfixes: [],
+    };
+    const f = { ...base, sha256: await sha256Hex(canonicalFeedBody(base)) };
+    const body = JSON.stringify(f).replace('"lists":{', '"lists":{');
+    const r = await validateFeed(body, '0.1.0');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(Object.keys(r.feed.lists)).toEqual(['2']);
+      expect(Object.getPrototypeOf(r.feed.lists)).toBeNull();
+      expect(({} as Record<string, unknown>).constructor).toBe(Object);
+      expect(Array.isArray(Object.getPrototypeOf(r.feed.lists))).toBe(false);
+    }
+  });
+});
+
 describe('buildOverlay', () => {
   it('builds filters for enabled lists plus hotfixes', async () => {
     const o = buildOverlay(await makeFeed(), [2]);
@@ -54,6 +86,7 @@ describe('buildOverlay', () => {
     const text2 = (id: number) => o2.filters.find((f) => f.filterId === id)!.content;
     expect(text2(199999)).toContain('||h^');
     expect(text2(100002)).toContain('||n1^');
+    expect(o2.filters.map((f) => f.content).join(' ').match(/\|\|/g)).toHaveLength(2);
     expect(o2.droppedNetwork).toBe(0);
     const o1 = buildOverlay(feed, [2], { networkCap: 1 });
     const t1 = (id: number) => o1.filters.find((f) => f.filterId === id)!.content;
@@ -108,6 +141,34 @@ describe('RuleUpdater', () => {
     const f = await makeFeed();
     const { u } = setup({ version: '0.0.9', feed: f, lastAttempt: 1, lastSuccess: 1 });
     expect(await u.current()).toBeNull();
+  });
+  it('version mismatch resets lastSuccess and refetches on boot', async () => {
+    const f = await makeFeed();
+    const s = setup(
+      { version: '0.0.9', feed: f, lastAttempt: T - 2 * H, lastSuccess: T - H },
+      { status: 200, text: JSON.stringify(f) },
+    );
+    expect(await s.u.shouldFetchOnBoot()).toBe(true);
+    expect(await s.u.lastSuccess()).toBeNull();
+    await s.u.fetchNow();
+    expect(s.get()!.version).toBe('0.1.0');
+  });
+  it('lastSuccess is null when no feed is stored', async () => {
+    const s = setup({ version: '0.1.0', feed: null, lastAttempt: 0, lastSuccess: 5 });
+    expect(await s.u.lastSuccess()).toBeNull();
+  });
+  it('corrupt stored shape is treated as empty', async () => {
+    const bad = { version: '0.1.0', feed: { lists: [], hotfixes: 'x' }, lastAttempt: 'a', lastSuccess: 1 } as unknown as StoredUpdates;
+    const s = setup(bad);
+    expect(await s.u.current()).toBeNull();
+    expect(await s.u.shouldFetchOnBoot()).toBe(true);
+  });
+  it('503 records attempt, keeps feed, no issue', async () => {
+    const f = await makeFeed();
+    const s = setup({ version: '0.1.0', feed: f, lastAttempt: 0, lastSuccess: 5 }, { status: 503, text: '' });
+    expect(await s.u.fetchNow()).toEqual({ changed: false });
+    expect(s.get()!.lastAttempt).toBe(T);
+    expect(s.get()!.feed).toEqual(f);
   });
   it('404 with no feed: unchanged, attempt marked', async () => {
     const s = setup({ version: '0.1.0', feed: null, lastAttempt: 0, lastSuccess: 5 });
