@@ -1,9 +1,18 @@
 import type { Theme } from '../../../shared/settings';
 import { applyTheme } from '../../theme';
+import { FEED_BASE_URL } from '../../../shared/brand';
 import { Toggle } from '../Toggle';
 import type { TabProps } from './types';
 
-export function General({ settings, busy, save }: TabProps) {
+function feedHost(): string {
+  try {
+    return new URL(FEED_BASE_URL).host || 'the rules server';
+  } catch {
+    return 'the rules server';
+  }
+}
+
+export function General({ settings, busy, save, updatesAvailable }: TabProps) {
   return (
     <section>
       <h2>General</h2>
@@ -22,6 +31,15 @@ export function General({ settings, busy, save }: TabProps) {
           disabled={busy}
           onChange={(v) => void save({ showBadgeCount: v })}
         />
+        {updatesAvailable ? (
+          <Toggle
+            label="Download rule updates"
+            description={`Gets new fixes for sites between releases. Downloads a small rules file from ${feedHost()}; sends nothing about you.`}
+            checked={settings.ruleUpdatesEnabled}
+            disabled={busy}
+            onChange={(v) => void save({ ruleUpdatesEnabled: v })}
+          />
+        ) : null}
         <div className="toggle-row">
           <label className="toggle-label" htmlFor="theme">Theme</label>
           <select

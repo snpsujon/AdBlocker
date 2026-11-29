@@ -188,6 +188,7 @@ describe('RuleUpdater', () => {
     const s = setup({ version: '0.1.0', feed: null, lastAttempt: 0, lastSuccess: 5 });
     const r = await s.u.fetchNow();
     expect(r.changed).toBe(false);
+    expect(r.ok).toBe(true);
     expect(s.get()!.lastAttempt).toBe(T);
     expect(s.get()!.lastSuccess).toBe(5);
     expect(s.urls[0]).toBe('https://feed.example/feed/v1/0.1.0.json');
@@ -359,6 +360,9 @@ describe('planAfterFetch', () => {
   });
   it('does not re-apply when the same issue repeats', () => {
     expect(planAfterFetch({ ...issue }, { changed: false, issue }, false)).toEqual({ issue, reapply: false });
+  });
+  it('a 404 (ok, no feed) clears a stale rejected issue', () => {
+    expect(planAfterFetch(old, { changed: false, ok: true }, false)).toEqual({ issue: undefined, reapply: true });
   });
   it('clears the issue after a successful fetch and re-applies to drop it', () => {
     expect(planAfterFetch(old, { changed: false }, true)).toEqual({ issue: undefined, reapply: true });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAllowlistInput, syncRules, tabFromHash, toggleFilterId } from '../../src/ui/options/logic';
+import { formatUpdatedAt, normalizeAllowlistInput, syncRules, tabFromHash, toggleFilterId } from '../../src/ui/options/logic';
 
 describe('normalizeAllowlistInput', () => {
   it('accepts a bare domain', () => expect(normalizeAllowlistInput('example.com')).toBe('example.com'));
@@ -35,4 +35,21 @@ describe('syncRules (I2: rules changed elsewhere)', () => {
     const cur = { text: 'a\nmine', base: 'a', external: false };
     expect(syncRules(cur, 'a')).toBe(cur);
   });
+});
+
+describe('formatUpdatedAt', () => {
+  const now = 10_000_000_000;
+  const ago = (ms: number) => formatUpdatedAt(now - ms, now);
+  it('null', () => expect(formatUpdatedAt(null, now)).toBe('Not yet updated'));
+  it('just now', () => expect(ago(30_000)).toBe('Updated just now'));
+  it('minutes', () => {
+    expect(ago(60_000)).toBe('Updated 1 minute ago');
+    expect(ago(5 * 60_000)).toBe('Updated 5 minutes ago');
+  });
+  it('hours', () => {
+    expect(ago(3600_000)).toBe('Updated 1 hour ago');
+    expect(ago(3 * 3600_000)).toBe('Updated 3 hours ago');
+  });
+  it('days', () => expect(ago(2 * 86400_000)).toBe('Updated 2 days ago'));
+  it('future timestamps read as just now', () => expect(ago(-5000)).toBe('Updated just now'));
 });

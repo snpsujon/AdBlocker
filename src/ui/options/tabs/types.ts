@@ -13,6 +13,8 @@ export interface TabProps {
    */
   change: (req: DeltaRequest) => Promise<boolean>;
   ruleErrors: RuleError[];
+  /** True when this build can download rule updates (a feed URL is configured). */
+  updatesAvailable: boolean;
 }
 
 export type DeltaRequest = Extract<AppRequest, { type: 'setSiteEnabled' | 'setFilterEnabled' }>;

@@ -143,7 +143,8 @@ function validStored(s: unknown): s is StoredUpdates {
   return typeof f.lists === 'object' && f.lists !== null && !Array.isArray(f.lists) && isStringArray(f.hotfixes);
 }
 
-export type FetchResult = { changed: boolean; issue?: EngineIssue };
+/** `ok`: the server answered authoritatively (valid feed or 404), so any earlier fetch issue is stale. */
+export type FetchResult = { changed: boolean; issue?: EngineIssue; ok?: true };
 
 export class RuleUpdater {
   private chain: Promise<unknown> = Promise.resolve();
@@ -196,7 +197,7 @@ export class RuleUpdater {
     }
     if (res.status === 404) {
       await deps.store.set({ ...attempt, feed: null });
-      return { changed: prev.feed !== null };
+      return { changed: prev.feed !== null, ok: true };
     }
     if (res.status !== 200) {
       await deps.store.set(attempt);
@@ -208,7 +209,7 @@ export class RuleUpdater {
       return { changed: false, issue: { kind: 'updates', message: `Rule update rejected: ${check.reason}` } };
     }
     await deps.store.set({ ...attempt, feed: check.feed, lastSuccess: deps.now() });
-    return { changed: prev.feed?.sha256 !== check.feed.sha256 };
+    return { changed: prev.feed?.sha256 !== check.feed.sha256, ok: true };
   }
 }
 
@@ -283,7 +284,7 @@ export function planAfterFetch(
   result: FetchResult,
   succeeded: boolean,
 ): { issue: EngineIssue | undefined; reapply: boolean } {
-  const issue = result.issue ?? (succeeded ? undefined : prevIssue);
+  const issue = result.issue ?? (succeeded || result.ok ? undefined : prevIssue);
   const sameIssue = issue?.kind === prevIssue?.kind && issue?.message === prevIssue?.message;
   return { issue, reapply: result.changed || !sameIssue };
 }

@@ -44,3 +44,14 @@ export function tabFromHash(hash: string): TabId {
   const h = hash.replace(/^#/, '');
   return TABS.find((t) => t.id === h)?.id ?? 'general';
 }
+
+/** "Updated 5 minutes ago" for the rule-update status line. */
+export function formatUpdatedAt(ts: number | null, now: number): string {
+  if (ts === null) return 'Not yet updated';
+  const min = Math.floor(Math.max(0, now - ts) / 60_000);
+  if (min < 1) return 'Updated just now';
+  const unit = (n: number, w: string): string => `Updated ${n} ${w}${n === 1 ? '' : 's'} ago`;
+  if (min < 60) return unit(min, 'minute');
+  if (min < 1440) return unit(Math.floor(min / 60), 'hour');
+  return unit(Math.floor(min / 1440), 'day');
+}

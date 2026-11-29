@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { EXTENSION_NAME } from '../../shared/brand';
-import { sendApp, type AppRequest, type UpdateResult } from '../../shared/messages';
+import { sendApp, type AppRequest, type StatusResponse, type UpdateResult } from '../../shared/messages';
 import { mergeSettings, type Settings } from '../../shared/settings';
 import type { EngineIssue, RuleError } from '../../shared/types';
 import { Mark } from '../Mark';
@@ -20,6 +20,7 @@ export function OptionsApp() {
   const [ruleErrors, setRuleErrors] = useState<RuleError[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [updates, setUpdates] = useState({ available: false, at: null as number | null });
   const [tab, setTab] = useState<TabId>(() => tabFromHash(location.hash));
   const busyRef = useRef(false);
 
@@ -35,11 +36,12 @@ export function OptionsApp() {
       try {
         const [s, status] = await Promise.all([
           sendApp<Settings>({ ns: 'app', type: 'getSettings' }),
-          sendApp<{ issues: EngineIssue[] }>({ ns: 'app', type: 'getStatus' }),
+          sendApp<StatusResponse>({ ns: 'app', type: 'getStatus' }),
         ]);
         if (cancelled) return;
         setSettings(s);
         setIssues(status.issues);
+        setUpdates({ available: status.updatesAvailable, at: status.rulesUpdatedAt });
         applyTheme(s.theme);
       } catch (e) {
         console.error('[options] load failed', e);
@@ -107,7 +109,7 @@ export function OptionsApp() {
     document.getElementById(`tab-${TABS[next].id}`)?.focus();
   }
 
-  const props: TabProps | null = settings ? { settings, busy, save, change, ruleErrors } : null;
+  const props: TabProps | null = settings ? { settings, busy, save, change, ruleErrors, updatesAvailable: updates.available } : null;
 
   return (
     <div className="options">
@@ -153,7 +155,7 @@ export function OptionsApp() {
             <div role="tabpanel" id="panel-distractions" aria-labelledby="tab-distractions" hidden={tab !== 'distractions'}><Distractions {...props} /></div>
             <div role="tabpanel" id="panel-allowlist" aria-labelledby="tab-allowlist" hidden={tab !== 'allowlist'}><Allowlist {...props} /></div>
             <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab !== 'rules'}><CustomRules {...props} /></div>
-            <div role="tabpanel" id="panel-about" aria-labelledby="tab-about" hidden={tab !== 'about'}><About /></div>
+            <div role="tabpanel" id="panel-about" aria-labelledby="tab-about" hidden={tab !== 'about'}><About updatesAvailable={updates.available} updatesEnabled={settings?.ruleUpdatesEnabled === true} updatedAt={updates.at} /></div>
           </>
         ) : error ? null : (
           <div className="skeleton sk-panel" aria-busy="true" />
