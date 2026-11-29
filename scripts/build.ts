@@ -63,8 +63,13 @@ async function main(): Promise<void> {
     const text = (await readFile(html, 'utf8')).replaceAll('__EXTENSION_NAME__', EXTENSION_NAME);
     await writeFile(path.join(DIST, path.basename(html)), text);
   }
-  for (const css of await findFiles('src/ui', (n) => n === 'theme.css')) {
-    await cp(css, path.join(DIST, 'theme.css'));
+  const seenCss = new Map<string, string>();
+  for (const css of await findFiles('src/ui', (n) => n.endsWith('.css'))) {
+    const base = path.basename(css);
+    const prior = seenCss.get(base);
+    if (prior) throw new Error(`CSS basename collision: ${prior} and ${css} both flatten to dist/${base}`);
+    seenCss.set(base, css);
+    await cp(css, path.join(DIST, base));
   }
 
   await cp('src/static/icons', path.join(DIST, 'icons'), { recursive: true });

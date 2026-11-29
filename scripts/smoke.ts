@@ -134,6 +134,60 @@ async function probePopup(context: BrowserContext, extensionId: string): Promise
   await popup.close();
 }
 
+/** Options page: each tab renders without console errors; a saved custom rule really blocks. */
+async function probeOptions(context: BrowserContext, extensionId: string, origin: string): Promise<void> {
+  const OUT = path.resolve('smoke-output');
+  await mkdir(OUT, { recursive: true });
+  const errors: string[] = [];
+  const page = await context.newPage();
+  // Engine-issue lines ('[engine] ...') are reported via the worker checks; ignore them here.
+  page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('[engine] ') && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  const base = `chrome-extension://${extensionId}/options.html`;
+  await page.goto(`${base}#general`);
+  await page.waitForSelector('[role="tabpanel"]:not([hidden]) h2', { timeout: 10_000 });
+  for (const tab of ['general', 'lists', 'distractions', 'allowlist', 'rules', 'about']) {
+    await page.evaluate(`location.hash = '${tab}'`);
+    await page.waitForSelector(`#panel-${tab}:not([hidden]) h2`, { timeout: 5_000 });
+    await page.screenshot({ path: path.join(OUT, `options-${tab}-light.png`) });
+    if (tab === 'general') {
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.screenshot({ path: path.join(OUT, 'options-general-dark.png') });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+  }
+  check('options: all six tabs render', true);
+
+  // Functional: save `||example.com^` and see a subresource request to example.com get blocked.
+  await page.evaluate("location.hash = 'rules'");
+  await page.fill('#rules', '||example.com^');
+  await page.click('button:has-text("Save")');
+  await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent === 'Saved', undefined, { timeout: 15_000 });
+  const probe = await context.newPage();
+  let blockedErr = 'none';
+  for (let i = 0; i < 10 && blockedErr !== 'net::ERR_BLOCKED_BY_CLIENT'; i++) {
+    const failures: string[] = [];
+    probe.on('requestfailed', (r) => r.url().startsWith('https://example.com') && failures.push(r.failure()?.errorText ?? '?'));
+    await probe.goto(`${origin}/?custom=${i}`, { waitUntil: 'load' });
+    await probe.evaluate("fetch('https://example.com/', { mode: 'no-cors' }).catch(() => undefined)");
+    await probe.waitForTimeout(1500);
+    probe.removeAllListeners('requestfailed');
+    blockedErr = failures[0] ?? 'none';
+  }
+  check('options: saved custom rule blocks example.com', blockedErr === 'net::ERR_BLOCKED_BY_CLIENT', blockedErr);
+  await probe.close();
+
+  // Leave state clean.
+  await page.fill('#rules', '');
+  await page.click('button:has-text("Save")');
+  await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent === 'Saved', undefined, { timeout: 15_000 });
+  check('options: custom rules cleared again', (await page.inputValue('#rules')) === '');
+  check('options no console errors', errors.length === 0, errors.join(' | ').slice(0, 500));
+  await page.close();
+}
+
 async function main(): Promise<void> {
   const server = await startServer();
   const origin = `http://${HOST}:${(server.address() as AddressInfo).port}`;
@@ -197,6 +251,7 @@ async function main(): Promise<void> {
     await extPage.close();
 
     await probePopup(context, extensionId);
+    await probeOptions(context, extensionId, origin);
 
     const unexpected = workerErrors.filter((e) => !e.startsWith('[engine] '));
     check('no unexpected service worker console errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 2000));

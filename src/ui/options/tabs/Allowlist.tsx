@@ -1,0 +1,73 @@
+import { useState } from 'react';
+import { normalizeAllowlistInput } from '../logic';
+import type { TabProps } from './types';
+
+export function Allowlist({ settings, busy, save }: TabProps) {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  async function add(): Promise<void> {
+    const domain = normalizeAllowlistInput(value);
+    if (!domain) {
+      setError('Enter a website address like example.com');
+      return;
+    }
+    setError(null);
+    if (settings.allowlist.includes(domain)) {
+      setValue('');
+      return;
+    }
+    if (await save({ allowlist: [...settings.allowlist, domain] })) setValue('');
+  }
+
+  return (
+    <section>
+      <h2>Allowlist</h2>
+      <p className="hint">Blocking is turned off on these sites.</p>
+      <form
+        className="add-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <label htmlFor="allow-input" className="sr-only">Website to allow</label>
+        <input
+          id="allow-input"
+          className="input"
+          type="text"
+          placeholder="example.com"
+          value={value}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'allow-error' : undefined}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setError(null);
+          }}
+        />
+        <button type="submit" className="btn primary" disabled={busy}>Add</button>
+      </form>
+      {error ? <p id="allow-error" className="error" role="alert">{error}</p> : null}
+      {settings.allowlist.length === 0 ? (
+        <p className="hint">No allowed sites yet.</p>
+      ) : (
+        <ul className="card list">
+          {settings.allowlist.map((d) => (
+            <li key={d} className="list-row">
+              <span className="mono">{d}</span>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                aria-label={`Remove ${d}`}
+                onClick={() => void save({ allowlist: settings.allowlist.filter((x) => x !== d) })}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
