@@ -4,6 +4,7 @@ import { FilterList } from '@adguard/tsurlfilter';
 import type { Configuration, TsWebExtension } from '@adguard/tswebextension/mv3';
 import type { Settings } from '../shared/settings';
 import type { EngineIssue, RuleError } from '../shared/types';
+import { fitRulesets, limitIssue, staticRuleBudget, type RuleBudgetSource } from './budget';
 
 export type { EngineIssue, RuleError };
 
@@ -96,7 +97,8 @@ export class EngineController {
   private resolveReady!: () => void;
   readonly ready: Promise<void> = new Promise((r) => { this.resolveReady = r; });
 
-  constructor(private readonly engine: EngineLike) {}
+  /** Without a budget source (tests, non-extension contexts) the requested lists pass unchanged. */
+  constructor(private readonly engine: EngineLike, private readonly budget?: RuleBudgetSource) {}
 
   get lastIssues(): EngineIssue[] {
     return this.issues;
@@ -112,8 +114,30 @@ export class EngineController {
     return run;
   }
 
-  private async run(s: Settings): Promise<EngineIssue[]> {
+  /**
+   * C2: Chrome enables static rulesets all-or-nothing, so ask only for what fits the live budget
+   * (shared with other extensions). The stored settings keep the user's choice; this is redone
+   * on every apply.
+   */
+  private async fitToBudget(s: Settings): Promise<{ settings: Settings; issues: EngineIssue[] }> {
+    if (!this.budget) return { settings: s, issues: [] };
     try {
+      const counts = await this.budget.counts();
+      const budget = await staticRuleBudget(this.budget, counts);
+      const { kept, dropped } = fitRulesets(s.enabledFilterIds, counts, budget);
+      if (dropped.length === 0) return { settings: s, issues: [] };
+      const issue = limitIssue(dropped);
+      console.error(`[engine] static rule budget ${budget}: ${issue.message}`);
+      return { settings: { ...s, enabledFilterIds: kept }, issues: [issue] };
+    } catch (e) {
+      console.error('[engine] could not read the static rule budget; applying lists unchanged:', e);
+      return { settings: s, issues: [] };
+    }
+  }
+
+  private async run(requested: Settings): Promise<EngineIssue[]> {
+    try {
+      const { settings: s, issues: budgetIssues } = await this.fitToBudget(requested);
       const config = buildEngineConfig(s, toEngineUserrules(s.customRules));
       let result: unknown;
       if (!this.started) {
@@ -126,7 +150,7 @@ export class EngineController {
       } else {
         result = await this.engine.configure(config);
       }
-      this.issues = summarizeResult(result);
+      this.issues = [...budgetIssues, ...summarizeResult(result)];
       return this.issues;
     } catch (e) {
       console.error('[engine] apply failed:', e);

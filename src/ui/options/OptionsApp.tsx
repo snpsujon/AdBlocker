@@ -119,7 +119,11 @@ export function OptionsApp() {
         {issues.length > 0 ? (
           <div className="banner" role="alert">
             {issues.map((i) => (
-              <p key={`${i.kind}:${i.message}`}>Some rules couldn&apos;t be applied: {i.message}</p>
+              <p key={`${i.kind}:${i.message}`}>
+                {i.kind === 'limit' && i.message.startsWith("Chrome's rule limit")
+                  ? `${i.message}. Another content blocker may be using Chrome's shared rule space.`
+                  : <>Some rules couldn&apos;t be applied: {i.message}</>}
+              </p>
             ))}
           </div>
         ) : null}

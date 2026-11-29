@@ -102,6 +102,18 @@ test('getPopupState reports domain, allowlist state and counts', async () => {
   expect(b.siteEnabled).toBe(false);
 });
 
+test('getPopupState carries rule-limit warnings (and only those)', async () => {
+  const issues = [
+    { kind: 'limit', message: "Chrome's rule limit: Tracking protection turned off" },
+    { kind: 'staticFilters', message: 'other' },
+  ];
+  const deps = makeDeps({ getIssues: () => issues });
+  const res: any = await createRouter(deps as any)(app({ type: 'getPopupState', tabId: 1, url: 'https://a.com/' }), {});
+  expect(res.warnings).toEqual(["Chrome's rule limit: Tracking protection turned off"]);
+  const none: any = await createRouter(makeDeps() as any)(app({ type: 'getPopupState', tabId: 1, url: 'https://a.com/' }), {});
+  expect(none.warnings).toEqual([]);
+});
+
 test('getPopupState calls pageCount at most once per 5s per tab', async () => {
   let t = 1000;
   const deps = makeDeps({ now: () => t });

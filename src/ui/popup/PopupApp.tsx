@@ -66,7 +66,7 @@ export function PopupApp() {
         if (!cancelled) {
           setError(ERROR_TEXT);
           setLoadFailed(true);
-          setState({ domain: null, siteEnabled: true, protectionEnabled: true, pageBlocked: 0, totalBlocked: 0, theme: 'system' });
+          setState({ domain: null, siteEnabled: true, protectionEnabled: true, pageBlocked: 0, totalBlocked: 0, theme: 'system', warnings: [] });
         }
       }
     })();
@@ -159,6 +159,9 @@ export function PopupApp() {
           {state.protectionEnabled ? 'ON' : 'OFF'}
         </button>
       </div>
+      {state.warnings.map((w) => (
+        <p key={w} className="warning" role="status">{w}</p>
+      ))}
       {error && <p className="error" role="alert">{error}</p>}
     </div>
   );

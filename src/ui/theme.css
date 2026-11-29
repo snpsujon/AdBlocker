@@ -91,6 +91,7 @@ button:disabled { cursor: not-allowed; background: var(--disabled-bg); color: va
 .switch { min-width: 56px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-weight: 700; font-size: 12px; }
 .switch[aria-pressed="true"]:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 .error { color: var(--danger); font-size: 12px; margin: 0; }
+.warning { color: var(--muted); font-size: 12px; margin: 0; }
 .skeleton { background: var(--border); border-radius: var(--radius); opacity: 0.6; }
 .sk-domain { height: 18px; width: 40%; margin-top: -6px; }
 .sk-stats { height: 88px; }

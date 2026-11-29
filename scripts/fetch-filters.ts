@@ -3,8 +3,10 @@ import path from 'node:path';
 import { convertFilters } from '@adguard/dnr-converter/cli';
 import { copyWar } from '@adguard/tswebextension/cli';
 import { getFilterName } from '@adguard/tswebextension/mv3/utils';
-import { FILTER_CATALOG } from '../src/shared/filters';
+import { DEFAULT_FILTER_IDS, FILTER_CATALOG } from '../src/shared/filters';
 import { extractAllowIds } from './allow-ids';
+import { extractScriptRules, renderLocalScriptRules } from './local-script-rules';
+import { assertDefaultBudget, DEFAULT_SET_LIMIT } from './rule-counts';
 import { collectRedirectPaths } from './redirects';
 
 const BASE_URL = 'https://filters.adtidy.org/extension/chromium-mv3';
@@ -14,6 +16,7 @@ const DECLARATIVE_DIR = `${FILTERS_DIR}/declarative`;
 const WAR_DIR = 'build-cache/web-accessible-resources';
 const WAR_REDIRECTS_DIR = `${WAR_DIR}/redirects`;
 const RESOURCES_DIR = '/web-accessible-resources/redirects';
+const LOCAL_SCRIPT_RULES = 'build-cache/local-script-rules.js';
 
 /** Download a URL as text; abort on non-200 or empty body so a partial list never ships. */
 async function download(url: string): Promise<string> {
@@ -45,6 +48,7 @@ async function main(): Promise<void> {
   // Start clean so a failed run can't leave a mix of old and new lists.
   await rm(FILTERS_DIR, { recursive: true, force: true });
   await rm(WAR_DIR, { recursive: true, force: true });
+  await rm(LOCAL_SCRIPT_RULES, { force: true });
   await mkdir(FILTERS_DIR, { recursive: true });
 
   console.info(`Downloading filter metadata ${METADATA_URL}`);
@@ -63,11 +67,22 @@ async function main(): Promise<void> {
     await writeFile(path.join(FILTERS_DIR, getFilterName(id)), await download(url));
   }
 
+  // I1: JS rules of the bundled lists become local functions the engine is allowed to run.
+  const scripts: string[] = [];
+  for (const { id } of FILTER_CATALOG) {
+    scripts.push(...extractScriptRules(await readFile(path.join(FILTERS_DIR, getFilterName(id)), 'utf8')));
+  }
+  const local = renderLocalScriptRules(scripts);
+  await writeFile(LOCAL_SCRIPT_RULES, local.source);
+  console.info(`Local script rules: ${local.included} bundled, ${local.skipped.length} skipped (not valid strict-mode JS).`);
+  for (const s of local.skipped) console.warn(`  skipped: ${s.slice(0, 120)}`);
+
   await withPosixResourcesPath(() =>
     convertFilters(FILTERS_DIR, RESOURCES_DIR, DECLARATIVE_DIR, { debug: false, prettifyJson: false }),
   );
 
   const allowIds: Record<string, number[]> = {};
+  const ruleCounts: Record<number, number> = {};
   const redirectPaths = new Set<string>();
   for (const { id } of FILTER_CATALOG) {
     const key = `ruleset_${id}`;
@@ -77,9 +92,14 @@ async function main(): Promise<void> {
       action: { type: string; redirect?: { extensionPath?: string } };
     }>;
     allowIds[key] = extractAllowIds(rules);
+    ruleCounts[id] = rules.length;
     for (const p of collectRedirectPaths(rules)) redirectPaths.add(p);
   }
   await writeFile(path.join(FILTERS_DIR, 'allow-ids.json'), JSON.stringify(allowIds));
+  // C2: the worker trims lists to Chrome's live static rule budget using these counts.
+  await writeFile(path.join(FILTERS_DIR, 'rule-counts.json'), JSON.stringify(ruleCounts));
+  const defaultTotal = assertDefaultBudget(ruleCounts, DEFAULT_FILTER_IDS);
+  console.info(`Rule budget: default lists use ${defaultTotal} static rules (limit ${DEFAULT_SET_LIMIT}).`);
 
   // copyWar writes <dest>/redirects.yml and <dest>/redirects/<files>, which matches the
   // '/web-accessible-resources/redirects/<file>' paths embedded in the rulesets.

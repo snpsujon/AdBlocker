@@ -8,6 +8,8 @@ export interface PopupState {
   pageBlocked: number;
   totalBlocked: number;
   theme: Theme;
+  /** Short notices for the popup, e.g. lists turned off by Chrome's rule limit. */
+  warnings: string[];
 }
 
 export interface UpdateResult {

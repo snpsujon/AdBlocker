@@ -8,13 +8,17 @@
  *  - a request blocked by AdGuard Base fails with net::ERR_BLOCKED_BY_CLIENT,
  *  - a generic cosmetic rule hides an element (worker CSS injection + content-script messaging),
  *  - after the worker is stopped (CDP ServiceWorker.stopAllWorkers) it boots again, re-applies
- *    the engine, and blocking + cosmetics still work (Review Focus 1).
+ *    the engine, and blocking + cosmetics still work (Review Focus 1),
+ *  - the element picker panel names the extension (not AdGuard),
+ *  - a bundled JS (`#%#`) rule from the Ads list runs on its (locally mapped) site,
+ *  - next to a generated extension holding most of Chrome's shared static-rule pool, lists are
+ *    trimmed in priority order and the trim is reported (separate profile).
  *
  * The test page is served locally but under a mapped *.test hostname: AdGuard Base disables
  * generic cosmetics on localhost/127.0.0.1 (`@@://127.0.0.1$generichide`).
  * Set SMOKE_VERBOSE=1 to echo all service-worker console output.
  */
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -227,9 +231,97 @@ async function probePicker(context: BrowserContext, extensionId: string, origin:
   await target.close();
 }
 
+/**
+ * C2: with another extension holding most of Chrome's shared static-rule pool, our lists are
+ * trimmed in priority order (Tracking goes first) instead of all rulesets failing together.
+ * Runs in its own browser profile next to a generated "rule hog" extension.
+ */
+async function probeRuleBudget(origin: string): Promise<void> {
+  const HOG_RULES = 150_000; // 30k guaranteed + 120k of the 300k shared pool -> 210k left for us
+  const hogDir = await mkdtemp(path.join(os.tmpdir(), 'adblocker-smoke-hog-'));
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'adblocker-smoke-budget-'));
+  const rules = Array.from({ length: HOG_RULES }, (_, i) => ({
+    id: i + 1, priority: 1, action: { type: 'block' }, condition: { urlFilter: `||hog${i}.invalid^` },
+  }));
+  await writeFile(path.join(hogDir, 'rules.json'), JSON.stringify(rules));
+  await writeFile(path.join(hogDir, 'manifest.json'), JSON.stringify({
+    manifest_version: 3, name: 'Rule hog', version: '1', permissions: ['declarativeNetRequest'],
+    declarative_net_request: { rule_resources: [{ id: 'hog', enabled: true, path: 'rules.json' }] },
+  }));
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium',
+    headless: true,
+    args: [
+      `--disable-extensions-except=${hogDir},${DIST}`,
+      `--load-extension=${hogDir},${DIST}`,
+      `--host-resolver-rules=MAP ${HOST} 127.0.0.1`,
+    ],
+  });
+  try {
+    const isOurs = (w: Worker): boolean => w.url().endsWith('/background.js');
+    const worker = context.serviceWorkers().find(isOurs)
+      ?? (await withTimeout(context.waitForEvent('serviceworker', { predicate: isOurs }), 30_000, 'service worker (budget)'));
+    const issues = await withTimeout(readIssues(worker), 120_000, 'engine start (budget)');
+    const enabled = (await worker.evaluate('chrome.declarativeNetRequest.getEnabledRulesets()')) as string[];
+    const limit = issues.filter((i) => i.kind === 'limit').map((i) => i.message);
+    console.log(`[budget] enabled: ${enabled.join(', ')}; issues: ${JSON.stringify(issues.filter((i) => i.kind !== 'cspRules'))}`);
+    check('[budget] lowest-priority list turned off and reported', limit.some((m) => m.includes('Tracking protection')), limit.join(' | ') || 'no limit issue');
+    check('[budget] higher-priority lists still enabled', ['ruleset_2', 'ruleset_208', 'ruleset_255', 'ruleset_18'].every((r) => enabled.includes(r)) && !enabled.includes('ruleset_3'), enabled.join(', '));
+    const extensionId = new URL(worker.url()).host;
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extensionId}/popup.html`);
+    const state = (await page.evaluate(
+      `chrome.runtime.sendMessage({ ns: 'app', type: 'getPopupState', tabId: -1, url: '' })`,
+    )) as { warnings?: string[] };
+    check('[budget] popup state carries the warning', (state.warnings ?? []).some((w) => w.includes('Tracking protection')), JSON.stringify(state.warnings));
+    await page.close();
+    const probe = await context.newPage();
+    const failures = new Map<string, string>();
+    probe.on('requestfailed', (r) => failures.set(r.url(), r.failure()?.errorText ?? '?'));
+    await probe.goto(`${origin}/?budget=1`, { waitUntil: 'load' });
+    check('[budget] ads still blocked', failures.get(BLOCKED_URL) === 'net::ERR_BLOCKED_BY_CLIENT', failures.get(BLOCKED_URL) ?? 'not blocked');
+    await probe.close();
+  } finally {
+    await context.close();
+    await rm(hogDir, { recursive: true, force: true }).catch(() => undefined);
+    await rm(profile, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * I1: a bundled JS (`#%#`) rule of the form `<domain>#%#window.<prop> = <literal>;` from the Ads
+ * list, picked at run time so weekly list updates don't break the check.
+ */
+async function pickLocalScriptRule(): Promise<{ host: string; prop: string; value: unknown } | null> {
+  const text = await readFile(path.join(DIST, 'filters', 'filter_2.txt'), 'utf8');
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)#%#window\.([A-Za-z_]\w*) ?= ?(true|false|\d+|"[^"]*");?$/.exec(line);
+    if (m) return { host: m[1], prop: m[2], value: JSON.parse(m[3]) };
+  }
+  return null;
+}
+
+async function probeLocalScriptRule(context: BrowserContext, port: number, rule: { host: string; prop: string; value: unknown } | null): Promise<void> {
+  if (!rule) {
+    check('local script rule runs', false, 'no `<domain>#%#window.x = <literal>;` rule found in filter_2.txt');
+    return;
+  }
+  const page = await context.newPage();
+  await page.goto(`http://${rule.host}:${port}/?local-script=1`, { waitUntil: 'load' });
+  let got: unknown;
+  for (let i = 0; i < 20 && got !== rule.value; i++) {
+    got = await page.evaluate(`window[${JSON.stringify(rule.prop)}]`);
+    if (got !== rule.value) await page.waitForTimeout(250);
+  }
+  check(`local script rule runs (${rule.host}#%#window.${rule.prop})`, got === rule.value, `window.${rule.prop}=${JSON.stringify(got)}`);
+  await page.close();
+}
+
 async function main(): Promise<void> {
   const server = await startServer();
-  const origin = `http://${HOST}:${(server.address() as AddressInfo).port}`;
+  const port = (server.address() as AddressInfo).port;
+  const origin = `http://${HOST}:${port}`;
+  const localRule = await pickLocalScriptRule();
   const userDataDir = await mkdtemp(path.join(os.tmpdir(), 'adblocker-smoke-'));
   const workerErrors: string[] = [];
 
@@ -240,7 +332,7 @@ async function main(): Promise<void> {
     args: [
       `--disable-extensions-except=${DIST}`,
       `--load-extension=${DIST}`,
-      `--host-resolver-rules=MAP ${HOST} 127.0.0.1`,
+      `--host-resolver-rules=MAP ${HOST} 127.0.0.1${localRule ? `, MAP ${localRule.host} 127.0.0.1` : ''}`,
     ],
   });
   context.on('serviceworker', (w) => watchWorker(w, workerErrors));
@@ -292,6 +384,7 @@ async function main(): Promise<void> {
     await probePopup(context, extensionId);
     await probeOptions(context, extensionId, origin);
     await probePicker(context, extensionId, origin);
+    await probeLocalScriptRule(context, port, localRule);
 
     const unexpected = workerErrors.filter((e) => !e.startsWith('[engine] '));
     check('no unexpected service worker console errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 2000));
@@ -301,8 +394,15 @@ async function main(): Promise<void> {
     if (workerErrors.length) console.log(`worker errors: ${workerErrors.join(' | ').slice(0, 2000)}`);
   } finally {
     await context.close();
-    server.close();
     await rm(userDataDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  try {
+    await probeRuleBudget(origin);
+  } catch (e) {
+    check('[budget] run completed', false, e instanceof Error ? e.message : String(e));
+  } finally {
+    server.close();
   }
 
   const failed = results.filter((r) => !r.ok);

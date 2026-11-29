@@ -78,6 +78,7 @@ export function createRouter(
           pageBlocked: domain === null ? 0 : await cachedPageCount(req.tabId, domain),
           totalBlocked: await deps.total(),
           theme: s.theme,
+          warnings: deps.getIssues().filter((i) => i.kind === 'limit').map((i) => i.message),
         };
         return state;
       }
