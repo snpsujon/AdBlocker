@@ -15,6 +15,8 @@ export interface RouterDeps {
   pageCount: (tabId: number) => Promise<number>;
   total: () => Promise<number>;
   applyBadge: (s: Pick<Settings, 'showBadgeCount'>) => Promise<void>;
+  /** True only for messages from our own extension pages. */
+  isTrustedSender: (sender: chrome.runtime.MessageSender) => boolean;
   now?: () => number;
 }
 
@@ -25,18 +27,33 @@ export function createRouter(
   deps: RouterDeps,
 ): (msg: unknown, sender: chrome.runtime.MessageSender) => Promise<unknown> | undefined {
   const now = deps.now ?? (() => Date.now());
-  const pageCache = new Map<number, { at: number; n: number }>();
+  const pageCache = new Map<number, { at: number; n: number; domain: string }>();
 
-  const cachedPageCount = async (tabId: number): Promise<number> => {
+  const cachedPageCount = async (tabId: number, domain: string): Promise<number> => {
     const hit = pageCache.get(tabId);
-    if (hit && now() - hit.at < PAGE_COUNT_TTL_MS) return hit.n;
-    const n = await deps.pageCount(tabId);
-    pageCache.set(tabId, { at: now(), n });
-    return n;
+    if (hit && hit.domain !== domain) pageCache.delete(tabId);
+    else if (hit && now() - hit.at < PAGE_COUNT_TTL_MS) return hit.n;
+    try {
+      const n = await deps.pageCount(tabId);
+      pageCache.set(tabId, { at: now(), n, domain });
+      return n;
+    } catch (e) {
+      console.error('[router] pageCount failed:', e);
+      return hit && hit.domain === domain ? hit.n : 0;
+    }
+  };
+
+  // All read-modify-write handlers run one at a time; a rejection does not poison the chain.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serialised = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.then(fn);
+    queue = run.catch(() => undefined);
+    return run;
   };
 
   const persistAndApply = async (next: Settings): Promise<UpdateResult> => {
     await deps.saveSettings(next);
+    pageCache.clear();
     const issues = await deps.apply(next);
     return { settings: next, issues: userVisibleIssues(issues), ruleErrors: [] };
   };
@@ -55,17 +72,19 @@ export function createRouter(
           domain,
           siteEnabled: domain === null ? false : isSiteEnabled(s, domain),
           protectionEnabled: s.protectionEnabled,
-          pageBlocked: domain === null ? 0 : await cachedPageCount(req.tabId),
+          pageBlocked: domain === null ? 0 : await cachedPageCount(req.tabId, domain),
           totalBlocked: await deps.total(),
           theme: s.theme,
         };
         return state;
       }
-      case 'setSiteEnabled': {
-        const s = await deps.loadSettings();
-        return persistAndApply(setSiteEnabled(s, req.domain, req.enabled));
-      }
-      case 'updateSettings': {
+      case 'setSiteEnabled':
+        return serialised(async () => {
+          const s = await deps.loadSettings();
+          return persistAndApply(setSiteEnabled(s, req.domain, req.enabled));
+        });
+      case 'updateSettings':
+        return serialised(async () => {
         const s = await deps.loadSettings();
         const patch = (req.patch ?? {}) as Record<string, unknown>;
         if ('customRules' in patch) {
@@ -76,7 +95,7 @@ export function createRouter(
         const result = await persistAndApply(next);
         await deps.applyBadge(next);
         return result;
-      }
+        });
       case 'openPicker':
         return { ok: true }; // wired to the engine assistant in Task 10
       default:
@@ -84,8 +103,9 @@ export function createRouter(
     }
   };
 
-  return (msg) => {
+  return (msg, sender) => {
     if (typeof msg !== 'object' || msg === null || (msg as { ns?: unknown }).ns !== 'app') return undefined;
+    if (!deps.isTrustedSender(sender)) return Promise.resolve({ error: 'untrusted sender' });
     return handle(msg as AppRequest);
   };
 }

@@ -94,6 +94,7 @@ const router = createRouter({
   pageCount: (tabId) => tracker.pageCount(tabId),
   total: () => tracker.total(),
   applyBadge: applyBadgeSetting,
+  isTrustedSender: (sender) => sender.id === chrome.runtime.id && !!sender.url?.startsWith(chrome.runtime.getURL('')),
 });
 
 // Registered synchronously at top level so messages that wake the worker are not lost.
@@ -102,7 +103,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (r) {
     r.then(sendResponse, (e: unknown) => {
       console.error('[background] app message failed:', e);
-      sendResponse(undefined);
+      sendResponse({ error: e instanceof Error ? e.message : String(e) });
     });
     return true;
   }

@@ -24,7 +24,11 @@ export type AppRequest =
   | { ns: 'app'; type: 'openPicker'; tabId: number }
   | { ns: 'app'; type: 'getStatus' }; // -> { issues: EngineIssue[] }
 
-/** UI-side wrapper around chrome.runtime.sendMessage. */
-export function sendApp<T>(req: AppRequest): Promise<T> {
-  return chrome.runtime.sendMessage(req) as Promise<T>;
+/** Router failures arrive as `{ error: string }`; this wrapper rethrows them as Errors. */
+export async function sendApp<T>(req: AppRequest): Promise<T> {
+  const res: unknown = await chrome.runtime.sendMessage(req);
+  if (typeof res === 'object' && res !== null && 'error' in res && typeof (res as { error: unknown }).error === 'string') {
+    throw new Error((res as { error: string }).error);
+  }
+  return res as T;
 }

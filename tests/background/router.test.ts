@@ -11,6 +11,7 @@ function makeDeps(over: Record<string, unknown> = {}) {
     pageCount: vi.fn(async () => 7),
     total: vi.fn(async () => 99),
     applyBadge: vi.fn(async () => {}),
+    isTrustedSender: vi.fn(() => true),
     now: vi.fn(() => 1000),
     ...over,
   };
@@ -124,4 +125,67 @@ test('openPicker is a stub returning ok', async () => {
 
 test('unknown app message type rejects', async () => {
   await expect(createRouter(makeDeps() as any)(app({ type: 'nope' }), {})).rejects.toThrow();
+});
+
+test('concurrent mutations are serialised and both land', async () => {
+  let stored: Settings = DEFAULT_SETTINGS;
+  const delay = () => new Promise((r) => setTimeout(r, 5));
+  const deps = makeDeps({
+    loadSettings: async () => { await delay(); return stored; },
+    saveSettings: async (s: Settings) => { await delay(); stored = s; },
+  });
+  const router = createRouter(deps as any);
+  await Promise.all([
+    router(app({ type: 'setSiteEnabled', domain: 'a.com', enabled: false }), {}),
+    router(app({ type: 'updateSettings', patch: { theme: 'dark' } }), {}),
+  ]);
+  expect(stored.allowlist).toEqual(['a.com']);
+  expect(stored.theme).toBe('dark');
+});
+
+test('a rejected mutation does not block the next one', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const deps = makeDeps({ apply: vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValue([]) });
+  const router = createRouter(deps as any);
+  await expect(router(app({ type: 'updateSettings', patch: { theme: 'dark' } }), {})).rejects.toThrow('x');
+  const res: any = await router(app({ type: 'updateSettings', patch: { theme: 'light' } }), {});
+  expect(res.settings.theme).toBe('light');
+  err.mockRestore();
+});
+
+test('untrusted senders get an error and change nothing; engine messages unaffected', async () => {
+  const deps = makeDeps({ isTrustedSender: () => false });
+  const router = createRouter(deps as any);
+  const res = await router(app({ type: 'updateSettings', patch: { theme: 'dark' } }), { id: 'evil' });
+  expect(res).toEqual({ error: 'untrusted sender' });
+  expect(deps.saveSettings).not.toHaveBeenCalled();
+  expect(deps.apply).not.toHaveBeenCalled();
+  expect(router({ type: 'engine' }, { id: 'evil' })).toBeUndefined();
+});
+
+test('getPopupState falls back to cached value (or 0) when pageCount rejects', async () => {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let t = 1000;
+  const pageCount = vi.fn().mockResolvedValueOnce(5).mockRejectedValue(new Error('rate'));
+  const router = createRouter(makeDeps({ pageCount, now: () => t }) as any);
+  const ask = (url: string, tabId = 1) => router(app({ type: 'getPopupState', tabId, url }), {})! as Promise<any>;
+  expect((await ask('https://a.com/')).pageBlocked).toBe(5);
+  t += 6000;
+  expect((await ask('https://a.com/')).pageBlocked).toBe(5);
+  expect((await ask('https://a.com/', 2)).pageBlocked).toBe(0);
+  err.mockRestore();
+});
+
+test('page count cache is invalidated by domain change and by mutations', async () => {
+  const pageCount = vi.fn(async () => 3);
+  const router = createRouter(makeDeps({ pageCount }) as any);
+  const ask = (url: string) => router(app({ type: 'getPopupState', tabId: 1, url }), {})!;
+  await ask('https://a.com/');
+  await ask('https://b.com/');
+  expect(pageCount).toHaveBeenCalledTimes(2);
+  await ask('https://b.com/');
+  expect(pageCount).toHaveBeenCalledTimes(2);
+  await router(app({ type: 'setSiteEnabled', domain: 'b.com', enabled: false }), {});
+  await ask('https://b.com/');
+  expect(pageCount).toHaveBeenCalledTimes(3);
 });
