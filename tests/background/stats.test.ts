@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { StatsTracker, makeIsAllowRule, type MatchedRule, type StatsDeps } from '../../src/background/stats';
+import { StatsTracker, ensureStatsAlarm, makeIsNonBlockRule, type MatchedRule, type StatsDeps } from '../../src/background/stats';
 
 const m = (ruleId: number, rulesetId: string, tabId: number, timeStamp: number): MatchedRule => ({
   rule: { ruleId, rulesetId },
@@ -17,7 +17,7 @@ function fakeBaselines(initial: Record<number, number> = {}) {
 function makeDeps(over: Partial<StatsDeps>): StatsDeps {
   return {
     getMatchedRules: async () => ({ rulesInfo: [] }),
-    isAllowRule: isAllow,
+    isNonBlockRule: isAllow,
     storage: { get: async () => undefined, set: async () => undefined },
     baselines: fakeBaselines(),
     now: () => 0,
@@ -119,7 +119,7 @@ describe('StatsTracker', () => {
     const t = new StatsTracker(
       makeDeps({
         getMatchedRules: async () => ({ rulesInfo: [m(9, 'ruleset_2', 5, 50)] }),
-        isAllowRule: (_s, id) => allowReady && id === 9,
+        isNonBlockRule: (_s, id) => allowReady && id === 9,
         ready: () => gate,
         now: () => 100,
       }),
@@ -148,13 +148,35 @@ describe('StatsTracker', () => {
   });
 });
 
-describe('makeIsAllowRule', () => {
+describe('makeIsNonBlockRule', () => {
   test('checks static index and dynamic set', () => {
-    const f = makeIsAllowRule({ ruleset_2: [9] }, new Set([77]));
+    const f = makeIsNonBlockRule({ ruleset_2: [9] }, new Set([77]));
     expect(f('ruleset_2', 9)).toBe(true);
     expect(f('ruleset_2', 1)).toBe(false);
     expect(f('_dynamic', 77)).toBe(true);
     expect(f('_session', 77)).toBe(false);
-    expect(makeIsAllowRule({}, new Set(), new Set([5]))('_session', 5)).toBe(true);
+    expect(makeIsNonBlockRule({}, new Set(), new Set([5]))('_session', 5)).toBe(true);
+  });
+});
+
+describe('ensureStatsAlarm', () => {
+  const api = (existing: { periodInMinutes?: number } | undefined) => ({
+    get: vi.fn(async () => existing as chrome.alarms.Alarm | undefined),
+    create: vi.fn(async () => undefined),
+  });
+  test('creates a 3-minute alarm when absent', async () => {
+    const a = api(undefined);
+    await ensureStatsAlarm(a as any);
+    expect(a.create).toHaveBeenCalledWith('stats', { periodInMinutes: 3 });
+  });
+  test('keeps an existing alarm with the right period', async () => {
+    const a = api({ periodInMinutes: 3 });
+    await ensureStatsAlarm(a as any);
+    expect(a.create).not.toHaveBeenCalled();
+  });
+  test('recreates an alarm left with an old period', async () => {
+    const a = api({ periodInMinutes: 1 });
+    await ensureStatsAlarm(a as any);
+    expect(a.create).toHaveBeenCalledWith('stats', { periodInMinutes: 3 });
   });
 });

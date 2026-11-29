@@ -8,7 +8,7 @@ export interface MatchedRule {
 
 export interface StatsDeps {
   getMatchedRules: (f: { tabId?: number; minTimeStamp?: number }) => Promise<{ rulesInfo: MatchedRule[] }>;
-  isAllowRule: (rulesetId: string, ruleId: number) => boolean;
+  isNonBlockRule: (rulesetId: string, ruleId: number) => boolean;
   storage: {
     get(): Promise<{ total: number; lastPoll: number } | undefined>;
     set(v: { total: number; lastPoll: number }): Promise<void>;
@@ -19,7 +19,7 @@ export interface StatsDeps {
     set(tabId: number, ts: number): Promise<void>;
   };
   now: () => number;
-  /** Resolves once allow-rule ids are loaded; poll/pageCount wait on it so allow matches are never counted. */
+  /** Resolves once non-block rule ids are loaded; poll/pageCount wait on it so non-blocks are never counted. */
   ready?: () => Promise<void>;
 }
 
@@ -40,7 +40,7 @@ export class StatsTracker {
 
   private pollChain: Promise<void> = Promise.resolve();
 
-  /** Adds non-allow matches since the last poll to the persisted total. Never throws; overlapping calls run serially. */
+  /** Adds block matches since the last poll to the persisted total. Never throws; overlapping calls run serially. */
   poll(): Promise<void> {
     const run = this.pollChain.then(() => this.pollOnce());
     this.pollChain = run;
@@ -57,7 +57,7 @@ export class StatsTracker {
         (r) =>
           r.timeStamp >= state.lastPoll &&
           r.timeStamp < cutoff &&
-          !this.deps.isAllowRule(r.rule.rulesetId, r.rule.ruleId),
+          !this.deps.isNonBlockRule(r.rule.rulesetId, r.rule.ruleId),
       );
       const next = { total: state.total + fresh.length, lastPoll: cutoff };
       await this.deps.storage.set(next);
@@ -73,7 +73,7 @@ export class StatsTracker {
       const baseline = await this.deps.baselines.get(tabId);
       const filter = baseline === undefined ? { tabId } : { tabId, minTimeStamp: baseline };
       const { rulesInfo } = await this.deps.getMatchedRules(filter);
-      const n = rulesInfo.filter((r) => !this.deps.isAllowRule(r.rule.rulesetId, r.rule.ruleId)).length;
+      const n = rulesInfo.filter((r) => !this.deps.isNonBlockRule(r.rule.rulesetId, r.rule.ruleId)).length;
       this.lastPageCount.set(tabId, n);
       return n;
     } catch (e) {
@@ -93,15 +93,15 @@ export class StatsTracker {
   }
 }
 
-export function makeIsAllowRule(
-  allowIds: Record<string, number[]>,
-  dynamicAllowIds: Set<number>,
-  sessionAllowIds: Set<number> = new Set(),
+export function makeIsNonBlockRule(
+  nonBlockIds: Record<string, number[]>,
+  dynamicNonBlockIds: Set<number>,
+  sessionNonBlockIds: Set<number> = new Set(),
 ): (rulesetId: string, ruleId: number) => boolean {
-  const sets = new Map(Object.entries(allowIds).map(([k, v]) => [k, new Set(v)]));
+  const sets = new Map(Object.entries(nonBlockIds).map(([k, v]) => [k, new Set(v)]));
   return (rulesetId, ruleId) => {
-    if (rulesetId === DYNAMIC_RULESET_ID) return dynamicAllowIds.has(ruleId);
-    if (rulesetId === SESSION_RULESET_ID) return sessionAllowIds.has(ruleId);
+    if (rulesetId === DYNAMIC_RULESET_ID) return dynamicNonBlockIds.has(ruleId);
+    if (rulesetId === SESSION_RULESET_ID) return sessionNonBlockIds.has(ruleId);
     return sets.get(rulesetId)?.has(ruleId) ?? false;
   };
 }
@@ -115,4 +115,18 @@ export async function applyBadgeSetting(settings: Pick<Settings, 'showBadgeCount
   } catch (e) {
     console.error('[stats] badge setting failed:', e);
   }
+}
+
+/** M3: stats alarm period; inside the ~5 minute window getMatchedRules keeps matches for. */
+export const STATS_PERIOD_MINUTES = 3;
+
+/** Creates the alarm if absent, or recreates it when an older build left a different period. */
+export async function ensureStatsAlarm(
+  alarms: Pick<typeof chrome.alarms, 'get' | 'create'>,
+  name = 'stats',
+  periodInMinutes = STATS_PERIOD_MINUTES,
+): Promise<void> {
+  const existing = await alarms.get(name);
+  if (existing?.periodInMinutes === periodInMinutes) return;
+  await alarms.create(name, { periodInMinutes });
 }

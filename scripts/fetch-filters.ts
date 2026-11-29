@@ -4,7 +4,7 @@ import { convertFilters } from '@adguard/dnr-converter/cli';
 import { copyWar } from '@adguard/tswebextension/cli';
 import { getFilterName } from '@adguard/tswebextension/mv3/utils';
 import { DEFAULT_FILTER_IDS, FILTER_CATALOG } from '../src/shared/filters';
-import { extractAllowIds } from './allow-ids';
+import { extractNonBlockIds } from './non-block-ids';
 import { extractScriptRules, renderLocalScriptRules } from './local-script-rules';
 import { assertDefaultBudget, DEFAULT_SET_LIMIT } from './rule-counts';
 import { collectRedirectPaths } from './redirects';
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     convertFilters(FILTERS_DIR, RESOURCES_DIR, DECLARATIVE_DIR, { debug: false, prettifyJson: false }),
   );
 
-  const allowIds: Record<string, number[]> = {};
+  const nonBlockIds: Record<string, number[]> = {};
   const ruleCounts: Record<number, number> = {};
   const redirectPaths = new Set<string>();
   for (const { id } of FILTER_CATALOG) {
@@ -89,13 +89,14 @@ async function main(): Promise<void> {
     const file = path.join(DECLARATIVE_DIR, key, `${key}.json`);
     const rules = JSON.parse(await readFile(file, 'utf8')) as Array<{
       id: number;
-      action: { type: string; redirect?: { extensionPath?: string } };
+      action: { type: string; redirect?: { extensionPath?: string; transform?: unknown; regexSubstitution?: string; url?: string } };
     }>;
-    allowIds[key] = extractAllowIds(rules);
+    nonBlockIds[key] = extractNonBlockIds(rules);
     ruleCounts[id] = rules.length;
     for (const p of collectRedirectPaths(rules)) redirectPaths.add(p);
   }
-  await writeFile(path.join(FILTERS_DIR, 'allow-ids.json'), JSON.stringify(allowIds));
+  // M1: stats count only real blocks; these rule ids (allow, header/URL changes...) are skipped.
+  await writeFile(path.join(FILTERS_DIR, 'non-block-ids.json'), JSON.stringify(nonBlockIds));
   // C2: the worker trims lists to Chrome's live static rule budget using these counts.
   await writeFile(path.join(FILTERS_DIR, 'rule-counts.json'), JSON.stringify(ruleCounts));
   const defaultTotal = assertDefaultBudget(ruleCounts, DEFAULT_FILTER_IDS);
