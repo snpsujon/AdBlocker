@@ -3,3 +3,5 @@ dist/
 release/
 build-cache/
 .superpowers/
+
+smoke-output/

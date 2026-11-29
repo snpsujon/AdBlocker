@@ -14,7 +14,7 @@
  * generic cosmetics on localhost/127.0.0.1 (`@@://127.0.0.1$generichide`).
  * Set SMOKE_VERBOSE=1 to echo all service-worker console output.
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -111,6 +111,29 @@ function waitForRunningStatus(cdp: CDPSession, scriptUrl: string, status: string
   });
 }
 
+/** Popup page in a tab: header, no console errors, light/dark screenshots in smoke-output/. */
+async function probePopup(context: BrowserContext, extensionId: string): Promise<void> {
+  // Opened as a tab, the popup is itself the active tab, so it always renders the "Not available
+  // on this page" state; Playwright cannot make a real toolbar popup see another tab as active.
+  const OUT = path.resolve('smoke-output');
+  await mkdir(OUT, { recursive: true });
+  const errors: string[] = [];
+  const popup = await context.newPage();
+  popup.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  popup.on('pageerror', (e) => errors.push(e.message));
+  await popup.setViewportSize({ width: 320, height: 380 });
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.waitForSelector('.stats', { timeout: 10_000 });
+  const name = (await popup.textContent('h1'))?.trim();
+  check('popup header shows extension name', !!name, `h1=${name}`);
+  for (const scheme of ['light', 'dark'] as const) {
+    await popup.emulateMedia({ colorScheme: scheme });
+    await popup.screenshot({ path: path.join(OUT, `popup-${scheme}.png`) });
+  }
+  check('popup no console errors', errors.length === 0, errors.join(' | ').slice(0, 500));
+  await popup.close();
+}
+
 async function main(): Promise<void> {
   const server = await startServer();
   const origin = `http://${HOST}:${(server.address() as AddressInfo).port}`;
@@ -172,6 +195,8 @@ async function main(): Promise<void> {
     reportIssues('after restart', await withTimeout(readIssues(w2), 120_000, 'engine re-apply'));
     await probePage(context, origin, 'after restart, next load');
     await extPage.close();
+
+    await probePopup(context, extensionId);
 
     const unexpected = workerErrors.filter((e) => !e.startsWith('[engine] '));
     check('no unexpected service worker console errors', unexpected.length === 0, unexpected.join(' | ').slice(0, 2000));
