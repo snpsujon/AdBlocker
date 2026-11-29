@@ -20,6 +20,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, type BrowserContext, type CDPSession, type Worker } from 'playwright';
+import { EXTENSION_NAME } from '../src/shared/brand';
 
 const DIST = path.resolve('dist');
 const HOST = 'smoke.adblocker.test';
@@ -207,6 +208,20 @@ async function probePicker(context: BrowserContext, extensionId: string, origin:
     if (n < 4) await target.waitForTimeout(250);
   }
   check('picker: assistant selection overlay appears in the page', n >= 4, `overlay divs=${n}`);
+  // C1: the picker panel (an iframe the assistant writes into) names us, never AdGuard.
+  let panelText = '';
+  for (let i = 0; i < 20 && !panelText.includes('Click an element'); i++) {
+    for (const f of target.frames()) {
+      const t = (await f.evaluate('document.body ? document.body.innerText : ""').catch(() => '')) as string;
+      if (t.includes('Click an element')) panelText = t;
+    }
+    if (!panelText) await target.waitForTimeout(250);
+  }
+  check(
+    'picker: panel text names the extension, not AdGuard',
+    panelText.includes(EXTENSION_NAME) && !/adguard/i.test(panelText),
+    panelText.replace(/\s+/g, ' ').slice(0, 200) || 'panel text not found',
+  );
   // Not automated: picking an element and the resulting onAssistantCreateRule (covered by unit tests).
   await ext.close();
   await target.close();

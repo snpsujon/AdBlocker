@@ -1,8 +1,9 @@
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { build } from 'esbuild';
+import { build, type Plugin } from 'esbuild';
 import { EXTENSION_NAME } from '../src/shared/brand';
 import { FILTER_CATALOG } from '../src/shared/filters';
+import { findBrandLeaks, rebrandAssistant } from './assistant-brand';
 import { buildManifest } from './manifest';
 
 const DIST = 'dist';
@@ -17,6 +18,17 @@ const ENTRIES: Record<string, string> = {
   'hide-document-referrer': 'src/inject/hide-document-referrer.ts',
   popup: 'src/ui/popup/popup.tsx',
   options: 'src/ui/options/options.tsx',
+};
+
+/** C1: the element picker (@adguard/assistant) must show our name, never another blocker's. */
+const rebrandAssistantPlugin: Plugin = {
+  name: 'rebrand-assistant',
+  setup(b) {
+    b.onLoad({ filter: /[\\/]@adguard[\\/]assistant[\\/]dist[\\/]assistant\.js$/ }, async (args) => ({
+      contents: rebrandAssistant(await readFile(args.path, 'utf8'), EXTENSION_NAME),
+      loader: 'js',
+    }));
+  },
 };
 
 async function exists(p: string): Promise<boolean> {
@@ -56,7 +68,11 @@ async function main(): Promise<void> {
     minify: production,
     define: { 'process.env.NODE_ENV': JSON.stringify(production ? 'production' : 'development') },
     logLevel: 'warning',
+    plugins: [rebrandAssistantPlugin],
   });
+
+  const leaks = findBrandLeaks(await readFile(path.join(DIST, 'assistant-inject.js'), 'utf8'));
+  if (leaks.length > 0) throw new Error(`dist/assistant-inject.js still shows AdGuard branding:\n  ${leaks.join('\n  ')}`);
 
   // R1: UI pages and theme are flattened to the dist root.
   for (const html of await findFiles('src/ui', (n) => n.endsWith('.html'))) {
