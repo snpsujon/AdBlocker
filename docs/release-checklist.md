@@ -31,17 +31,20 @@ One-time setup:
 
 1. Create the public GitHub repository, then enable GitHub Pages: Settings, Pages, Source: **GitHub Actions**.
 2. Set `FEED_BASE_URL` in `src/shared/brand.ts` (e.g. `https://<user>.github.io/<repo>`, no trailing slash) **before the first feed-capable release**. While it is empty the feature is inert: no alarm, no requests, no toggle in Settings.
+   In the same change, put that exact feed host (e.g. `<user>.github.io`) into `docs/privacy-policy.md`, replacing "from the address set in the extension (a GitHub Pages site)" in the rule-updates bullet with that host, and bump its "Last updated" date. The policy must name the real host before a release that makes the request.
 3. Run the "Publish rule feed" workflow once (Actions, Run workflow) after the first GitHub Release exists, then check `https://<user>.github.io/<repo>/feed/v1/<version>.json` loads.
 
 Every release:
 
-- Attach `release/filters-snapshot-<version>.zip` (written by `pnpm release`) to the GitHub Release whose tag is `v<version>` (or `<version>`). The feed for a version is "today's lists minus what that release shipped", so a release without its snapshot gets no feed. The feed covers the 3 newest releases.
+- Attach `release/filters-snapshot-<version>.zip` (written by `pnpm release`) to the GitHub Release whose tag is `v<version>` (or `<version>`). The feed for a version is "today's lists minus what that release shipped". Attach exactly one such zip: the workflow fails when a release has none or several. The feed covers the 3 newest published releases (drafts and pre-releases are skipped); until the first release exists the workflow warns and deploys nothing.
 
 Shipping a hotfix (a site broke, a new nag to hide):
 
 1. Test the rule first in Settings, Custom rules.
 2. Add it to `hotfixes.txt`, one rule per line (hiding or network rules only; JavaScript and scriptlet rules fail the build with the line number).
 3. Push to `main`. The workflow republishes and installs pick it up within hours (at the next 6-hour check).
+
+Note: feed exception rules (`@@` network exceptions and `#@#` hiding exceptions, from list diffs or hotfixes) apply like the bundled lists' own exceptions, so they can override a user's own Custom rules block or hiding rule for the same request or element. Review exception rules in `hotfixes.txt` with that in mind.
 
 Before the first public release also run the smoke test (`pnpm smoke`), which exercises a real feed end to end against a local server.
 
