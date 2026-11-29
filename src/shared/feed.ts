@@ -12,7 +12,9 @@ export interface FeedFile {
 export const FEED_MAX_BYTES = 2 * 1024 * 1024;
 
 // Cosmetic separators: ##, #@#, #?#, #$#, #@$#, #%#, #@%#, #$?#, and HTML filtering $$.
-const COSMETIC = /#@?[$%?]{0,2}#|\$@?\$/;
+// Anchored to the domain prefix (no `$`, `#` or whitespace) so separators inside network options don't match.
+const COSMETIC = /^[^#$\s]*(#@?[$%?]{0,2}#\^?|\$@?\$)/;
+const REPLACE = /[$,]replace=/i;
 const SCRIPTLET = /#@?%#\/\/scriptlet\(|#@?#\+js\(/;
 const RAW_JS = /#@?%#(?!\/\/scriptlet\()/;
 
@@ -20,6 +22,25 @@ export function isNetworkRule(rule: string): boolean {
   const r = rule.trim();
   if (r === '' || r.startsWith('!')) return false;
   return !COSMETIC.test(r);
+}
+
+export type FeedRuleKind = 'hiding' | 'network' | 'rejected';
+
+// The feed admits element-hiding and network rules only. Everything else
+// (JS, scriptlets, HTML filtering, CSS injection, $replace) is rejected.
+export function feedRuleKind(line: string): FeedRuleKind {
+  if (/[\r\n]/.test(line)) return 'rejected';
+  const r = line.trim();
+  if (r === '' || r.startsWith('!')) return 'rejected';
+  const m = COSMETIC.exec(r);
+  if (m) {
+    const sep = m[1];
+    if (sep !== '##' && sep !== '#@#' && sep !== '#?#' && sep !== '#@?#') return 'rejected';
+    if (/^(?:#@?[?]?#)\+js\(/.test(r.slice(m[0].length - sep.length))) return 'rejected';
+    return 'hiding';
+  }
+  if (REPLACE.test(r)) return 'rejected';
+  return 'network';
 }
 
 export function isJsRule(rule: string): boolean {
@@ -35,9 +56,14 @@ export function sanitiseRules(lines: string[]): { rules: string[]; dropped: numb
   const rules: string[] = [];
   let dropped = 0;
   for (const line of lines) {
+    if (/[\r\n]/.test(line)) {
+      dropped++;
+      continue;
+    }
     const rule = line.trim();
     if (rule === '' || rule.startsWith('!')) continue;
     if (
+      feedRuleKind(rule) === 'rejected' ||
       isJsRule(rule) ||
       isScriptletRule(rule) ||
       seen.has(rule) ||
@@ -53,6 +79,8 @@ export function sanitiseRules(lines: string[]): { rules: string[]; dropped: numb
 }
 
 export function canonicalFeedBody(f: Omit<FeedFile, 'sha256'>): string {
+  // Note: sort() is a no-op for integer-like keys (engines order them numerically per spec,
+  // identical in Node/V8). `__proto__` keys are unsupported; the hash check then fails safe.
   const lists: Record<string, string[]> = {};
   for (const key of Object.keys(f.lists).sort()) lists[key] = f.lists[key];
   return JSON.stringify({

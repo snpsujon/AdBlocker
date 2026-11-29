@@ -11,13 +11,39 @@ describe('isNetworkRule', () => {
   it('accepts network rules', () => {
     expect(isNetworkRule('||ads.example^')).toBe(true);
     expect(isNetworkRule('@@||ok.example^$document')).toBe(true);
-    expect(isNetworkRule('/banner\d+/')).toBe(true);
+    expect(isNetworkRule('/banner\\d+/')).toBe(true);
   });
   it('rejects cosmetic and comments', () => {
     expect(isNetworkRule('example.com##.ad')).toBe(false);
     expect(isNetworkRule("example.com#%#//scriptlet('x')")).toBe(false);
     expect(isNetworkRule('example.com$$script')).toBe(false);
     expect(isNetworkRule('! comment')).toBe(false);
+  });
+});
+
+describe('isNetworkRule options', () => {
+  it('ignores separators inside options', () => {
+    expect(isNetworkRule('||a.com^$removeparam=/#%#/')).toBe(true);
+    expect(isNetworkRule('||a.com^$domain=x.com')).toBe(true);
+  });
+});
+
+describe('feed admission', () => {
+  it('drops disallowed kinds', () => {
+    const bad = ['a.com##^script', 'a.com#@#^script', 'a.com$$script', 'a.com$@$script',
+      'a.com#$#body{x:y}', 'a.com#@$#body{x:y}', 'a.com#$?#body{x:y}', 'a.com#@$?#body{x:y}',
+      '||a.com^$replace=/a/b/', 'a.com##+js(x)', 'a.com\n##.ad'];
+    const r = sanitiseRules(bad);
+    expect(r.rules).toEqual([]);
+    expect(r.dropped).toBe(bad.length);
+  });
+  it('keeps allowed kinds', () => {
+    const ok = ['a.com##.ad', 'a.com#@#.ad', 'a.com#?#div:has(> .ad)', '||a.com^$redirect=noopjs',
+      "||a.com^$csp=script-src 'self'"];
+    expect(sanitiseRules(ok)).toEqual({ rules: ok, dropped: 0 });
+  });
+  it('drops lines with CR/LF', () => {
+    expect(sanitiseRules(['||a.com^\r\n||b.com^', '||a.com^\n'])).toEqual({ rules: [], dropped: 2 });
   });
 });
 
