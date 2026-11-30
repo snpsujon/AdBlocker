@@ -23,13 +23,36 @@ export function filterTextUrl(id: number): string {
   return `${BASE_URL}/filters/${id}.txt`;
 }
 
-/** Download a URL as text; abort on non-200 or empty body so a partial list never ships. */
-export async function download(url: string): Promise<string> {
-  const res = await fetch(url);
-  if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status}): ${url}`);
-  const body = await res.text();
-  if (!body.trim()) throw new Error(`Download returned an empty body: ${url}`);
-  return body;
+/**
+ * Download a URL as text; abort on non-200 or empty body so a partial list never ships.
+ * Network errors, 429 and 5xx are retried (filters.adtidy.org drops connections now and then);
+ * other statuses and empty bodies fail at once.
+ */
+export async function download(
+  url: string,
+  opts: { attempts?: number; delayMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<string> {
+  const { attempts = 4, delayMs = 3000, fetchImpl = fetch } = opts;
+  for (let attempt = 1; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetchImpl(url);
+    } catch (e) {
+      if (attempt >= attempts) throw new Error(`Download failed after ${attempts} attempts (${e instanceof Error ? e.message : String(e)}): ${url}`);
+      console.warn(`Download attempt ${attempt} failed (${e instanceof Error ? e.message : String(e)}), retrying: ${url}`);
+      await new Promise((r) => setTimeout(r, delayMs * attempt));
+      continue;
+    }
+    if ((res.status === 429 || res.status >= 500) && attempt < attempts) {
+      console.warn(`Download attempt ${attempt} got HTTP ${res.status}, retrying: ${url}`);
+      await new Promise((r) => setTimeout(r, delayMs * attempt));
+      continue;
+    }
+    if (res.status !== 200) throw new Error(`Download failed (HTTP ${res.status}): ${url}`);
+    const body = await res.text();
+    if (!body.trim()) throw new Error(`Download returned an empty body: ${url}`);
+    return body;
+  }
 }
 
 /**
