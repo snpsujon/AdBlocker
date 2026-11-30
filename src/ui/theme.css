@@ -161,3 +161,12 @@ button, a, .tab, .tswitch, .tswitch-knob, .sw-track, .sw-knob, .input, .select, 
 .sk-total { height: 16px; width: 65%; margin-top: 4px; }
 .sk-toggle { height: 60px; border-radius: var(--radius); }
 .sk-row { height: 36px; margin-top: 24px; }
+
+.levels { margin-top: 12px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 2px; gap: 2px; }
+.seg-btn { height: 28px; border: 0; border-radius: calc(var(--radius) - 2px); background: none; color: var(--muted); font-size: 12px; font-weight: 500; }
+.seg-btn:hover:not(:disabled) { color: var(--text); background: var(--surface); }
+.seg-btn[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--signal); }
+.seg-desc { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+.report { margin: 12px -8px 0; padding: 6px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--muted); font-size: 12px; text-align: left; text-decoration: underline; text-decoration-color: var(--hairline); text-underline-offset: 3px; }
+.report:hover { color: var(--text); background: var(--surface); text-decoration-color: var(--signal); }

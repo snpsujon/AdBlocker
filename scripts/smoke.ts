@@ -46,6 +46,17 @@ const FEED_HOST = 'smoke-feed.test';
 const FEED_BLOCK_URL = 'https://feed-block.test/x.js';
 const FEED_LIST_RULES = [`${FEED_HOST}##.smoke-feed-box`, '||feed-block.test^'].join('\n');
 const HOTFIX_RULES = `${FEED_HOST}##.smoke-hotfix-box`;
+// Per-site strength probe: a page with a list-hidden element, a first-party and a third-party script.
+const LEVELS_HOST = 'smoke-levels.test';
+const THIRD_PARTY_HOST = 'levels-3p.test';
+// Cookie-consent probe: a banner built like a real consent tool (Acceptrics) that autoconsent has a rule for.
+const CONSENT_HOST = 'smoke-consent.test';
+const CONSENT_HTML = `<!doctype html><html lang="en"><head><title>consent</title></head><body><main><h1>News</h1><p>Article text.</p></main>
+<div id="acceptricsCookieBanner" style="position:fixed;left:0;right:0;bottom:0;padding:24px;background:#fff;border-top:1px solid #000;z-index:2147483647">
+<p>We use cookies to personalise content and ads and to analyse our traffic.</p>
+<button id="acceptricsAcceptAllBtn" type="button" onclick="window.__choice='accept';document.getElementById('acceptricsCookieBanner').remove()">Accept all</button>
+<button id="acceptricsRejectAllBtn" type="button" onclick="window.__choice='reject';document.getElementById('acceptricsCookieBanner').remove()">Reject all</button>
+</div></body></html>`;
 
 type Issue = { kind: string; message: string };
 
@@ -73,6 +84,14 @@ function startServer(): Promise<Server> {
       return;
     }
     if (req.url === '/ok.js') res.writeHead(200, { 'content-type': 'text/javascript' }).end('window.__ok = true;');
+    else if (req.url === '/tp.js') res.writeHead(200, { 'content-type': 'text/javascript' }).end('window.__tp = true;');
+    else if ((req.headers.host ?? '').startsWith(CONSENT_HOST)) res.writeHead(200, { 'content-type': 'text/html' }).end(CONSENT_HTML);
+    else if ((req.headers.host ?? '').startsWith(LEVELS_HOST)) {
+      const port = (req.headers.host ?? '').split(':')[1];
+      res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html><head><title>levels</title></head><body>
+<div id="ad" class="${HIDDEN_CLASS}">ad</div><div id="content">content</div>
+<script src="/ok.js"></script><script src="http://${THIRD_PARTY_HOST}:${port}/tp.js"></script></body></html>`);
+    }
     else if ((req.headers.host ?? '').startsWith(FEED_HOST)) res.writeHead(200, { 'content-type': 'text/html' }).end(FEED_HTML);
     else res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE_HTML);
   });
@@ -517,6 +536,79 @@ async function probeFeed(context: BrowserContext, extensionId: string, worker: W
   await ext.close();
 }
 
+/** Relaxed / Standard / Strict on one site, set the way the popup does, checked in a real page. */
+async function probeSiteLevels(context: BrowserContext, extensionId: string, port: number): Promise<void> {
+  const ext = await context.newPage();
+  await ext.goto(`chrome-extension://${extensionId}/options.html`);
+  const setLevel = (level: string) =>
+    ext.evaluate(`chrome.runtime.sendMessage(${JSON.stringify({ ns: 'app', type: 'setSiteLevel', domain: LEVELS_HOST, level })})`);
+  const visit = async (expectHidden: boolean) => {
+    const page = await context.newPage();
+    const failures = new Map<string, string>();
+    page.on('requestfailed', (r) => failures.set(r.url(), r.failure()?.errorText ?? '?'));
+    await page.goto(`http://${LEVELS_HOST}:${port}/`, { waitUntil: 'load' });
+    let display = '';
+    for (let i = 0; i < (expectHidden ? 40 : 8); i++) {
+      display = await page.$eval('#ad', (el) => getComputedStyle(el).display);
+      if (display === 'none') break;
+      await page.waitForTimeout(250);
+    }
+    const state = {
+      adHidden: display === 'none',
+      firstParty: (await page.evaluate('window.__ok')) === true,
+      thirdParty: (await page.evaluate('window.__tp')) === true,
+      tpFailure: failures.get(`http://${THIRD_PARTY_HOST}:${port}/tp.js`),
+    };
+    await page.close();
+    return state;
+  };
+
+  const standard = await visit(true);
+  check('[levels] standard: list hiding applies, third-party script runs', standard.adHidden && standard.firstParty && standard.thirdParty, JSON.stringify(standard));
+  const relaxedRes = (await setLevel('relaxed')) as { ruleErrors?: unknown[]; issues?: unknown[] };
+  check('[levels] relaxed: saved without rule errors or engine issues', (relaxedRes.ruleErrors ?? []).length === 0 && (relaxedRes.issues ?? []).length === 0, JSON.stringify({ ruleErrors: relaxedRes.ruleErrors, issues: relaxedRes.issues }).slice(0, 600));
+  const relaxed = await visit(false);
+  check('[levels] relaxed: page left untouched (no hiding), scripts run', !relaxed.adHidden && relaxed.firstParty && relaxed.thirdParty, JSON.stringify(relaxed));
+  const strictRes = (await setLevel('strict')) as { ruleErrors?: unknown[]; issues?: unknown[] };
+  check('[levels] strict: saved without rule errors or engine issues', (strictRes.ruleErrors ?? []).length === 0 && (strictRes.issues ?? []).length === 0, JSON.stringify({ ruleErrors: strictRes.ruleErrors, issues: strictRes.issues }).slice(0, 600));
+  const strict = await visit(true);
+  check('[levels] strict: third-party script blocked, first-party script and hiding kept', strict.tpFailure === 'net::ERR_BLOCKED_BY_CLIENT' && !strict.thirdParty && strict.firstParty && strict.adHidden, JSON.stringify(strict));
+  await setLevel('standard');
+  const back = await visit(true);
+  check('[levels] back to standard: third-party script runs again', back.thirdParty && back.adHidden, JSON.stringify(back));
+  await ext.close();
+}
+
+/** Cookie banners: "Reject all" is pressed when the switch is on, nothing is pressed when it is off. */
+async function probeConsent(context: BrowserContext, extensionId: string, port: number): Promise<void> {
+  const ext = await context.newPage();
+  await ext.goto(`chrome-extension://${extensionId}/options.html`);
+  const setAuto = (on: boolean) =>
+    ext.evaluate(`chrome.runtime.sendMessage(${JSON.stringify({ ns: 'app', type: 'updateSettings', patch: { cookieAutoReject: on } })})`);
+  const visit = async (waitMs: number) => {
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`http://${CONSENT_HOST}:${port}/`, { waitUntil: 'load' });
+    let choice: unknown;
+    for (let i = 0; i < waitMs / 250; i++) {
+      choice = await page.evaluate('window.__choice');
+      if (choice !== undefined) break;
+      await page.waitForTimeout(250);
+    }
+    const bannerGone = (await page.$('#acceptricsCookieBanner')) === null;
+    await page.close();
+    return { choice, bannerGone, errors };
+  };
+  const on = await visit(15_000);
+  check('[consent] cookie banner answered with "Reject all"', on.choice === 'reject' && on.bannerGone, JSON.stringify(on));
+  await setAuto(false);
+  const off = await visit(4_000);
+  check('[consent] switch off: banner left alone', off.choice === undefined && !off.bannerGone, JSON.stringify(off));
+  await setAuto(true);
+  await ext.close();
+}
+
 async function main(): Promise<void> {
   const server = await startServer();
   const port = (server.address() as AddressInfo).port;
@@ -535,7 +627,7 @@ async function main(): Promise<void> {
     args: [
       `--disable-extensions-except=${DIST}`,
       `--load-extension=${DIST}`,
-      `--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP ${FEED_HOST} 127.0.0.1${localRule ? `, MAP ${localRule.host} 127.0.0.1` : ''}`,
+      `--host-resolver-rules=MAP ${HOST} 127.0.0.1, MAP ${FEED_HOST} 127.0.0.1, MAP ${LEVELS_HOST} 127.0.0.1, MAP ${THIRD_PARTY_HOST} 127.0.0.1, MAP ${CONSENT_HOST} 127.0.0.1${localRule ? `, MAP ${localRule.host} 127.0.0.1` : ''}`,
     ],
   });
   context.on('serviceworker', (w) => watchWorker(w, workerErrors));
@@ -587,6 +679,8 @@ async function main(): Promise<void> {
     await probePopup(context, extensionId);
     await probeOptions(context, extensionId, origin);
     await probePicker(context, extensionId, origin);
+    await probeSiteLevels(context, extensionId, port);
+    await probeConsent(context, extensionId, port);
     await probeLocalScriptRule(context, port, localRule);
     await probeFeed(context, extensionId, w2, port);
 

@@ -290,3 +290,28 @@ test('getStatus reports the last sync error', async () => {
   const router = createRouter(makeDeps({ syncError: () => 'too big' }) as any);
   expect(await router(app({ type: 'getStatus' }), {})).toMatchObject({ syncError: 'too big' });
 });
+
+describe('setSiteLevel', () => {
+  test('saves the level and the popup state reports it', async () => {
+    let stored: Settings = DEFAULT_SETTINGS;
+    const deps = makeDeps({
+      loadSettings: vi.fn(async () => stored),
+      saveSettings: vi.fn(async (s: Settings) => { stored = s; }),
+    });
+    const router = createRouter(deps as any);
+    const res: any = await router(app({ type: 'setSiteLevel', domain: 'shop.com', level: 'relaxed' }), {});
+    expect(res.settings.siteLevels).toEqual({ 'shop.com': 'relaxed' });
+    const state: any = await router(app({ type: 'getPopupState', tabId: 1, url: 'https://www.shop.com/cart' }), {});
+    expect(state.siteLevel).toBe('relaxed');
+    await router(app({ type: 'setSiteLevel', domain: 'shop.com', level: 'standard' }), {});
+    expect(stored.siteLevels).toEqual({});
+  });
+
+  test.each([
+    [{ domain: 'a.com^$all', level: 'strict' }, 'needs a domain'],
+    [{ domain: 'a.com', level: 'max' }, 'unknown level'],
+  ])('rejects %o', async (req, msg) => {
+    const router = createRouter(makeDeps() as any);
+    await expect(router(app({ type: 'setSiteLevel', ...req }), {})).rejects.toThrow(msg);
+  });
+});

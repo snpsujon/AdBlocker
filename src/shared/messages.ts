@@ -1,9 +1,12 @@
 import type { Settings, Theme } from './settings';
+import type { LevelChoice } from './levels';
 import type { EngineIssue, RuleError } from './types';
 
 export interface PopupState {
   domain: string | null;
   siteEnabled: boolean;
+  /** This site's blocking strength ('standard' when not overridden). */
+  siteLevel: LevelChoice;
   protectionEnabled: boolean;
   pageBlocked: number;
   totalBlocked: number;
@@ -32,6 +35,7 @@ export interface UpdateResult {
 export type AppRequest =
   | { ns: 'app'; type: 'getPopupState'; tabId: number; url: string }
   | { ns: 'app'; type: 'setSiteEnabled'; domain: string; enabled: boolean }
+  | { ns: 'app'; type: 'setSiteLevel'; domain: string; level: LevelChoice }
   | { ns: 'app'; type: 'setFilterEnabled'; filterId: number; enabled: boolean }
   | { ns: 'app'; type: 'getSettings' }
   | { ns: 'app'; type: 'updateSettings'; patch: Partial<Omit<Settings, 'version'>> }

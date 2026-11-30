@@ -63,7 +63,9 @@ export class StatsTracker {
       await this.deps.storage.set(next);
       this.cached = next;
     } catch (e) {
-      console.error('[stats] poll failed:', e);
+      // Chrome rate-limits getMatchedRules; lastPoll is unchanged, so the next poll counts these matches.
+      if (isQuotaError(e)) console.warn('[stats] poll deferred (getMatchedRules quota)');
+      else console.error('[stats] poll failed:', e);
     }
   }
 
@@ -129,4 +131,8 @@ export async function ensureStatsAlarm(
   const existing = await alarms.get(name);
   if (existing?.periodInMinutes === periodInMinutes) return;
   await alarms.create(name, { periodInMinutes });
+}
+
+function isQuotaError(e: unknown): boolean {
+  return e instanceof Error && e.message.includes('MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL');
 }

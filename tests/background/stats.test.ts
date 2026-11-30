@@ -62,6 +62,28 @@ describe('StatsTracker', () => {
     expect(await new StatsTracker(makeDeps({ getMatchedRules, baselines })).pageCount(5)).toBe(1);
   });
 
+  test('poll: the getMatchedRules quota is expected, logged as a warning, and the next poll catches up', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+    const set = vi.fn(async () => undefined);
+    const t = new StatsTracker(makeDeps({
+      getMatchedRules: async () => {
+        if (calls++ === 0) throw new Error('This request exceeds the MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL quota.');
+        return { rulesInfo: [m(1, 'ruleset_2', 5, 150)] };
+      },
+      storage: { get: async () => ({ total: 0, lastPoll: 100 }), set },
+      now: () => 200,
+    }));
+    await t.poll();
+    expect(err).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(set).not.toHaveBeenCalled();
+    await t.poll();
+    expect(await t.total()).toBe(1);
+    vi.restoreAllMocks();
+  });
+
   test('pageCount falls back to last cached count on quota error', async () => {
     let fail = false;
     const getMatchedRules = async () => {

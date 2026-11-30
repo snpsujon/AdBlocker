@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { EXTENSION_NAME } from '../../shared/brand';
+import { EXTENSION_NAME, SOURCE_URL } from '../../shared/brand';
+import { LEVEL_CHOICES, LEVEL_TEXT, type LevelChoice } from '../../shared/levels';
 import { sendApp, type PopupState, type UpdateResult } from '../../shared/messages';
 import { Mark } from '../Mark';
 import { applyTheme } from '../theme';
 import { siteToggleView, type SiteTone } from './siteToggle';
+import { brokenSiteReportUrl } from './report';
 
 const ERROR_TEXT = 'Something went wrong — try reopening';
 const RELOAD_TEXT = 'Saved — reload the page to apply';
@@ -99,7 +101,7 @@ export function PopupApp({ preview }: Props = {}) {
         if (!cancelled) {
           setError(ERROR_TEXT);
           setLoadFailed(true);
-          setState({ domain: null, siteEnabled: true, protectionEnabled: true, pageBlocked: 0, totalBlocked: 0, theme: 'system', warnings: [] });
+          setState({ domain: null, siteEnabled: true, siteLevel: 'standard', protectionEnabled: true, pageBlocked: 0, totalBlocked: 0, theme: 'system', warnings: [] });
         }
       }
     })();
@@ -140,6 +142,32 @@ export function PopupApp({ preview }: Props = {}) {
       setBusy(false);
     }
   }, [state, busy]);
+
+  const changeLevel = useCallback(async (level: LevelChoice) => {
+    if (!state || state.domain === null || busy || level === state.siteLevel) return;
+    setError(null);
+    setBusy(true);
+    let saved = false;
+    try {
+      await sendApp<UpdateResult>({ ns: 'app', type: 'setSiteLevel', domain: state.domain, level });
+      saved = true;
+      setState({ ...state, siteLevel: level });
+      if (tabId !== null) await chrome.tabs.reload(tabId);
+    } catch {
+      setError(saved ? RELOAD_TEXT : ERROR_TEXT);
+    } finally {
+      setBusy(false);
+    }
+  }, [state, tabId, busy]);
+
+  const reportUrl = state && state.domain !== null && !preview
+    ? brokenSiteReportUrl(SOURCE_URL, {
+        domain: state.domain,
+        version: chrome.runtime.getManifest().version,
+        level: state.siteLevel,
+        siteEnabled: state.siteEnabled,
+      })
+    : null;
 
   const pickElement = useCallback(async () => {
     if (tabId === null || busy) return;
@@ -182,6 +210,26 @@ export function PopupApp({ preview }: Props = {}) {
       >
         <SiteToggleLabel tone={view.tone} label={view.label} domain={state.domain} />
       </button>
+      {view.tone === 'on' ? (
+        <div className="levels">
+          <div className="seg" role="radiogroup" aria-label="Blocking strength on this site">
+            {LEVEL_CHOICES.map((l) => (
+              <button
+                key={l}
+                type="button"
+                role="radio"
+                aria-checked={state.siteLevel === l}
+                className="seg-btn"
+                disabled={busy}
+                onClick={() => void changeLevel(l)}
+              >
+                {LEVEL_TEXT[l].label}
+              </button>
+            ))}
+          </div>
+          <p className="seg-desc">{LEVEL_TEXT[state.siteLevel].description}</p>
+        </div>
+      ) : null}
       <div className="row">
         <button type="button" className="action" disabled={view.disabled || tabId === null || busy} onClick={() => void pickElement()}>
           <Crosshair />
@@ -196,6 +244,11 @@ export function PopupApp({ preview }: Props = {}) {
         <p key={w} className="warning" role="status">{w}</p>
       ))}
       {error && <p className="error" role="alert">{error}</p>}
+      {reportUrl ? (
+        <button type="button" className="report" onClick={() => { void chrome.tabs.create({ url: reportUrl }); window.close(); }}>
+          Site broken or ads showing? Report it
+        </button>
+      ) : null}
     </div>
   );
 }

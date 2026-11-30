@@ -20,6 +20,7 @@ const DEV_FEED_BASE_URL = process.env.DEV_FEED_BASE_URL ?? '';
 const ENTRIES: Record<string, string> = {
   background: 'src/background/index.ts',
   'content-script': 'src/content/content-script.ts',
+  consent: 'src/content/consent.ts',
   'assistant-inject': 'src/inject/assistant-inject.ts',
   gpc: 'src/inject/gpc.ts',
   'hide-document-referrer': 'src/inject/hide-document-referrer.ts',
@@ -129,6 +130,9 @@ async function main(): Promise<void> {
   await cp('src/static/icons', path.join(DIST, 'icons'), { recursive: true });
   await copyFonts();
   await cp('LICENSE', path.join(DIST, 'LICENSE')); // M7: GPL text ships inside the zip
+  // Cookie-consent rules (DuckDuckGo autoconsent, MPL-2.0): loaded by the worker, filtered per frame.
+  await cp('node_modules/@duckduckgo/autoconsent/rules/compact-rules.json', path.join(DIST, 'consent-rules.json'));
+  await cp('node_modules/@duckduckgo/autoconsent/LICENSE', path.join(DIST, 'LICENSE-autoconsent'));
 
   await cp(FILTERS_CACHE, path.join(DIST, 'filters'), { recursive: true });
   // Rulesets reference /web-accessible-resources/redirects/<file>: copy the tree as-is.

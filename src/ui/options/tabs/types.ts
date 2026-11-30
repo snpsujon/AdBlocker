@@ -17,4 +17,4 @@ export interface TabProps {
   updatesAvailable: boolean;
 }
 
-export type DeltaRequest = Extract<AppRequest, { type: 'setSiteEnabled' | 'setFilterEnabled' }>;
+export type DeltaRequest = Extract<AppRequest, { type: 'setSiteEnabled' | 'setFilterEnabled' | 'setSiteLevel' }>;

@@ -40,6 +40,12 @@ export function buildManifest(opts: { version: string; rulesetIds: number[] }): 
       match_about_blank: true,
       matches: ['http://*/*', 'https://*/*'],
       run_at: 'document_start',
+    }, {
+      // Cookie-consent popups ("Reject all"); main frame and iframes, where consent dialogs often live.
+      js: ['consent.js'],
+      all_frames: true,
+      matches: ['http://*/*', 'https://*/*'],
+      run_at: 'document_start',
     }],
     web_accessible_resources: [{
       resources: ['/web-accessible-resources/*'],

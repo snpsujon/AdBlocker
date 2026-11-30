@@ -22,6 +22,8 @@ test('builds an MV3 manifest with engine requirements', () => {
   expect(m.content_scripts).toEqual([{
     js: ['content-script.js'], all_frames: true, match_about_blank: true,
     matches: ['http://*/*', 'https://*/*'], run_at: 'document_start',
+  }, {
+    js: ['consent.js'], all_frames: true, matches: ['http://*/*', 'https://*/*'], run_at: 'document_start',
   }]);
   expect(m.web_accessible_resources).toEqual([{
     resources: ['/web-accessible-resources/*'], matches: ['http://*/*', 'https://*/*'], use_dynamic_url: true,

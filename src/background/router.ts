@@ -2,6 +2,8 @@ import type { AppRequest, PopupState, StatusResponse, UpdateResult } from '../sh
 import { getRegistrableDomain } from '../shared/domain';
 import { validateCustomRules } from '../shared/rules';
 import { parseBackup } from '../shared/backup';
+import { LEVEL_CHOICES, setSiteLevel, siteLevelOf } from '../shared/levels';
+import { SITE_DOMAIN } from '../shared/settings';
 import { FILTER_CATALOG } from '../shared/filters';
 import { mergeSettings, toggleFilterId, type Settings } from '../shared/settings';
 import { userVisibleIssues, type EngineIssue } from '../shared/types';
@@ -89,6 +91,7 @@ export function createRouter(
         const state: PopupState = {
           domain,
           siteEnabled: domain === null ? false : isSiteEnabled(s, domain),
+          siteLevel: siteLevelOf(s, domain),
           protectionEnabled: s.protectionEnabled,
           pageBlocked: domain === null ? 0 : await cachedPageCount(req.tabId, domain),
           totalBlocked: await deps.total(),
@@ -100,6 +103,11 @@ export function createRouter(
       case 'setSiteEnabled':
         if (typeof req.domain !== 'string' || req.domain === '') throw new Error('setSiteEnabled needs a domain');
         return mutate((s) => setSiteEnabled(s, req.domain, req.enabled === true));
+      case 'setSiteLevel': {
+        if (typeof req.domain !== 'string' || !SITE_DOMAIN.test(req.domain)) throw new Error('setSiteLevel needs a domain');
+        if (!LEVEL_CHOICES.includes(req.level)) throw new Error(`unknown level: ${String(req.level)}`);
+        return mutate((s) => setSiteLevel(s, req.domain, req.level));
+      }
       case 'setFilterEnabled': {
         // Delta request: applied to the settings current inside the queue, so a stale page can't clobber them.
         const { filterId, enabled } = req;

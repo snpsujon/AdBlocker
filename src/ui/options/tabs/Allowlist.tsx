@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LEVEL_TEXT } from '../../../shared/levels';
 import { normalizeAllowlistInput } from '../logic';
 import type { TabProps } from './types';
 
@@ -63,6 +64,28 @@ export function Allowlist({ settings, busy, change }: TabProps) {
                 onClick={() => void change({ ns: 'app', type: 'setSiteEnabled', domain: d, enabled: true })}
               >
                 Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h2 className="sub-h">Site strength</h2>
+      <p className="hint">Sites where you picked Relaxed or Strict in the toolbar popup. Every other site uses Standard.</p>
+      {Object.keys(settings.siteLevels).length === 0 ? (
+        <p className="hint">No sites changed yet.</p>
+      ) : (
+        <ul className="card list">
+          {Object.keys(settings.siteLevels).sort().map((d) => (
+            <li key={d} className="list-row">
+              <span><span className="mono">{d}</span> <span className="toggle-desc">· {LEVEL_TEXT[settings.siteLevels[d]].label}</span></span>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                aria-label={`Set ${d} back to Standard`}
+                onClick={() => void change({ ns: 'app', type: 'setSiteLevel', domain: d, level: 'standard' })}
+              >
+                Reset
               </button>
             </li>
           ))}

@@ -23,7 +23,7 @@ export function About({ updatesAvailable, updatesEnabled, updatedAt }: Props) {
           Free and open source (GPL-3.0).
           {SOURCE_URL ? <> <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer">Source code</a></> : null}
         </p>
-        <p>Filtering engine and filter lists by AdGuard (GPL-3.0).</p>
+        <p>Filtering engine and filter lists by AdGuard (GPL-3.0). Cookie-popup rules by DuckDuckGo autoconsent (MPL-2.0).</p>
         <p>This extension collects no data. {updatesAvailable ? 'It only contacts the rules server, and only to download updates.' : 'It makes no network requests.'}</p>
       </div>
     </section>

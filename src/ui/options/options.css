@@ -83,3 +83,4 @@ h2 + .card, h2 + .prose { margin-top: 24px; }
 .add-row .hint { margin: 0; }
 form.add-row ~ .hint { margin: 0; padding-top: 16px; border-top: 1px solid var(--rule); }
 .btn-row { display: flex; gap: 8px; flex: none; }
+.sub-h { margin-top: 40px; }

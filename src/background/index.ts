@@ -8,6 +8,8 @@ import { createSettingsMutator, type SettingsMutator } from './mutator';
 import { createPicker } from './picker';
 import { isTrustedSender } from './trust';
 import { SettingsSync, SYNC_META_KEY } from './sync';
+import { createConsentHandler } from './consent';
+import { evalSnippets, filterCompactRules, type IndexedCMPRuleset } from '@duckduckgo/autoconsent';
 import {
   RuleUpdater,
   UPDATES_ALARM,
@@ -290,8 +292,35 @@ const router = createRouter({
   syncError: () => settingsSync?.lastError ?? null,
 });
 
+// Cookie-consent popups: the bundled autoconsent rules, filtered per frame; only its bundled snippet functions run in pages.
+let consentRules: Promise<IndexedCMPRuleset> | undefined;
+const consent = createConsentHandler({
+  loadSettings,
+  rulesFor: async (url, mainFrame) => {
+    const all = await (consentRules ??= fetch(chrome.runtime.getURL('consent-rules.json')).then((r) => r.json() as Promise<IndexedCMPRuleset>))
+      .catch((e: unknown) => {
+        consentRules = undefined;
+        throw e;
+      });
+    return { autoconsent: [], compact: filterCompactRules(all, { url, mainFrame }) };
+  },
+  runSnippet: async (tabId, frameId, snippetId) => {
+    if (!Object.hasOwn(evalSnippets, snippetId)) throw new Error(`unknown consent snippet: ${snippetId}`);
+    const func = evalSnippets[snippetId as keyof typeof evalSnippets] as () => unknown;
+    const [res] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, world: 'MAIN', func });
+    return res?.result;
+  },
+  sendToFrame: (tabId, frameId, msg) => chrome.tabs.sendMessage(tabId, msg, { frameId }),
+  runtimeId: chrome.runtime.id,
+});
+
 // Registered synchronously at top level so messages that wake the worker are not lost.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const c = consent(message, sender);
+  if (c) {
+    c.catch((e: unknown) => console.warn('[consent] message failed:', e));
+    return false;
+  }
   const r = router(message, sender);
   if (r) {
     r.then(sendResponse, (e: unknown) => {

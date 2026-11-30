@@ -5,6 +5,7 @@ import type { Configuration, TsWebExtension } from '@adguard/tswebextension/mv3'
 import type { Settings } from '../shared/settings';
 import type { EngineIssue, RuleError } from '../shared/types';
 import { ENGINE_LINE_BREAK, feedRuleKind } from '../shared/feed';
+import { effectiveUserRules } from '../shared/levels';
 import type { Overlay } from './updates';
 import { fitRulesets, limitIssue, staticRuleBudget, type RuleBudgetSource } from './budget';
 
@@ -207,7 +208,7 @@ export class EngineController {
     try {
       const { settings: s, issues: budgetIssues } = await this.fitToBudget(requested);
       let { overlay, issues: overlayIssues } = await this.loadOverlay(s, true);
-      let result = await this.applyConfig(buildEngineConfig(s, userrulesWithOverlay(s.customRules, overlay), overlay?.filters ?? []));
+      let result = await this.applyConfig(buildEngineConfig(s, userrulesWithOverlay(effectiveUserRules(s), overlay), overlay?.filters ?? []));
       const firstOverlay = overlay;
       let firstIssues: EngineIssue[] = [];
       let skipped = (overlay?.droppedNetwork ?? 0) > 0;
@@ -218,7 +219,7 @@ export class EngineController {
         overlayIssues = [...overlayIssues, ...retry.issues];
         overlay = retry.overlay ?? { filters: [], droppedNetwork: 0, networkRules: 0 };
         firstIssues = firstOverlay?.issues ?? [];
-        result = await this.applyConfig(buildEngineConfig(s, userrulesWithOverlay(s.customRules, overlay), overlay.filters));
+        result = await this.applyConfig(buildEngineConfig(s, userrulesWithOverlay(effectiveUserRules(s), overlay), overlay.filters));
         skipped = true;
       }
       const engineIssues = summarizeResult(result);

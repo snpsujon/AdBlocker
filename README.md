@@ -52,4 +52,4 @@ GPL-3.0-only. See [LICENSE](LICENSE). This program comes with ABSOLUTELY NO WARR
 
 ## Credits
 
-Blocking is powered by [AdGuard](https://adguard.com)'s open-source engine (`@adguard/tswebextension`, GPL-3.0) and its filter lists, also GPL-3.0. Clearweb is an independent project and is not affiliated with or endorsed by AdGuard.
+Blocking is powered by [AdGuard](https://adguard.com)'s open-source engine (`@adguard/tswebextension`, GPL-3.0) and its filter lists, also GPL-3.0. Cookie-popup handling uses DuckDuckGo's open-source [autoconsent](https://github.com/duckduckgo/autoconsent) (MPL-2.0). Clearweb is an independent project and is not affiliated with or endorsed by AdGuard.

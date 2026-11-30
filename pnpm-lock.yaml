@@ -17,6 +17,9 @@ importers:
       '@adguard/tswebextension':
         specifier: 7.0.1
         version: 7.0.1(@adguard/re2-wasm@1.2.0)(typescript@7.0.2)
+      '@duckduckgo/autoconsent':
+        specifier: 18.14.0
+        version: 18.14.0
       react:
         specifier: 18.3.1
         version: 18.3.1
@@ -117,6 +120,9 @@ packages:
     resolution: {integrity: sha512-4g2OqDdqIe+NGAj7n/2nGiXpg66rI+MbTUqfhve5jZLbvtUYCuW0ukuR98lwSmNJG18FF92gakhNhc9J30w7Aw==}
     engines: {node: '>=22'}
     hasBin: true
+
+  '@duckduckgo/autoconsent@18.14.0':
+    resolution: {integrity: sha512-okN/+7IdO0NyMzXcg7d0lhTr5wY0E9G0n43xOkRyq1oO/4molt0IqvHD8uSwHH/xsLGwybjYw5KWtAnpipyx7A==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1232,6 +1238,8 @@ snapshots:
     transitivePeerDependencies:
       - '@adguard/re2-wasm'
       - typescript
+
+  '@duckduckgo/autoconsent@18.14.0': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

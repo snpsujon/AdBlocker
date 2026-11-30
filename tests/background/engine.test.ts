@@ -104,6 +104,16 @@ describe('EngineController overlay', () => {
     expect(cfg.customFilters.map((f) => f.content).join('\n')).not.toContain('##');
   });
 
+  test('per-site strength rules reach the engine with the user rules', async () => {
+    const e = fakeEngine();
+    const c = mk(e, async () => ({ filters: [], droppedNetwork: 0, networkRules: 0 }));
+    await c.apply({ ...DEFAULT_SETTINGS, customRules: '||mine.example^', siteLevels: { 'shop.example': 'relaxed', 'news.example': 'strict' } });
+    const cfg = e.start.mock.calls[0][0] as { userrules: { content: string } };
+    expect(cfg.userrules.content).toContain('||mine.example^');
+    expect(cfg.userrules.content).toContain('@@||shop.example^$elemhide');
+    expect(cfg.userrules.content).toContain('domain=news.example');
+  });
+
   test('passes overlay filters to engine.start', async () => {
     const e = fakeEngine();
     const c = mk(e, async () => ({ filters: [filter()], droppedNetwork: 0, networkRules: 1 }));
