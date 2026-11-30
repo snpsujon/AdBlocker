@@ -25,14 +25,13 @@ higher than the published one. To ship it:
 
 ## Rule updates (background rule feed)
 
-Between releases the extension downloads `feed/v1/<version>.json` (element-hiding and network rules only) from GitHub Pages. `.github/workflows/publish-feed.yml` rebuilds it every 6 hours and on every push to `main` that changes `hotfixes.txt`.
+Between releases the extension downloads `feed/v1/<version>.json` (element-hiding and network rules only) from the repo's `feed` branch via `raw.githubusercontent.com`. `.github/workflows/publish-feed.yml` rebuilds it every 6 hours and on every push to `main` that changes `hotfixes.txt`.
 
 One-time setup:
 
-1. Create the public GitHub repository, then enable GitHub Pages: Settings, Pages, Source: **GitHub Actions**.
-2. Set `FEED_BASE_URL` in `src/shared/brand.ts` (e.g. `https://<user>.github.io/<repo>`, no trailing slash) **before the first feed-capable release**. While it is empty the feature is inert: no alarm, no requests, no toggle in Settings.
-   In the same change, put that exact feed host (e.g. `<user>.github.io`) into `docs/privacy-policy.md`, replacing "from the address set in the extension (a GitHub Pages site)" in the rule-updates bullet with that host, and bump its "Last updated" date. The policy must name the real host before a release that makes the request.
-3. Run the "Publish rule feed" workflow once (Actions, Run workflow) after the first GitHub Release exists, then check `https://<user>.github.io/<repo>/feed/v1/<version>.json` loads.
+1. Make the GitHub repository public. GitHub Pages is not used: an account-wide custom domain on `<user>.github.io` would redirect the feed (possibly to plain http), and the extension refuses redirects.
+2. `FEED_BASE_URL` in `src/shared/brand.ts` is `https://raw.githubusercontent.com/snpsujon/AdBlocker/refs/heads/feed` (done). If the repo is renamed or moved, change it there and update the host in `docs/privacy-policy.md` in the same change.
+3. Run the "Publish rule feed" workflow once (Actions, Run workflow) after the first GitHub Release exists, then check `https://raw.githubusercontent.com/snpsujon/AdBlocker/refs/heads/feed/feed/v1/<version>.json` loads. The workflow creates the `feed` branch itself; don't commit to it by hand (each run replaces it).
 
 Every release:
 
@@ -87,5 +86,5 @@ Single-purpose statement: blocks ads, trackers, cookie banners and distractions 
 - [ ] Final extension name and icon (placeholder: `AdBlocker` and a shield icon). The name is one constant, `EXTENSION_NAME` in `src/shared/brand.ts`.
 - [ ] Screenshots (popup, settings, a before/after page).
 - [x] After creating the public GitHub repository, set `SOURCE_URL` in `src/shared/brand.ts` (done: `https://github.com/snpsujon/AdBlocker`).
-- [ ] Paste the privacy policy URL into the listing: `https://github.com/snpsujon/AdBlocker/blob/main/docs/privacy-policy.md` (the repo must be public). Pages serves only the rule feed, so don't host the policy there.
+- [ ] Paste the privacy policy URL into the listing: `https://github.com/snpsujon/AdBlocker/blob/main/docs/privacy-policy.md` (the repo must be public).
 - [ ] Write store description copy (do not use other blockers' names or logos).

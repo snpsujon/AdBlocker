@@ -285,7 +285,7 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
 }
 
 /**
- * GET with no cache and no cookies, aborted after `timeoutMs` (body read included); network errors reject.
+ * GET with no cache, no cookies and no redirects, aborted after `timeoutMs` (body read included); network errors reject.
  * M5: a declared content-length over `maxBytes` rejects before the body is read, and reading stops (and
  * rejects) as soon as the body passes `maxBytes`.
  */
@@ -298,7 +298,8 @@ export function makeFetchText(
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetchImpl(url, { cache: 'no-store', credentials: 'omit', signal: ctrl.signal });
+      // redirect: 'error': a redirect (e.g. an account-wide custom domain, possibly plain http) rejects like a network error.
+      const res = await fetchImpl(url, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: ctrl.signal });
       const declared = Number(res.headers.get('content-length') ?? '');
       if (Number.isFinite(declared) && declared > maxBytes) {
         ctrl.abort();

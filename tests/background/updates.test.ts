@@ -294,6 +294,11 @@ describe('resolveFeedBaseUrl', () => {
 });
 
 describe('makeFetchText', () => {
+  it('refuses redirects, so a custom-domain or http hop can never serve the feed', async () => {
+    const f = vi.fn(async () => new Response('body', { status: 200 }));
+    await makeFetchText(f as any)('https://x/feed/v1/0.1.0.json');
+    expect(f).toHaveBeenCalledWith('https://x/feed/v1/0.1.0.json', expect.objectContaining({ redirect: 'error' }));
+  });
   it('fetches with no-store, omitted credentials and returns status + text', async () => {
     const f = vi.fn(async () => new Response('body', { status: 200 }));
     const r = await makeFetchText(f as any)('https://x/feed/v1/0.1.0.json');
