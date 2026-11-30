@@ -36,7 +36,7 @@ jobs:
       # before uploading to the store (see docs/release-checklist.md).
       - uses: actions/upload-artifact@v7
         with:
-          name: adblocker-${{ steps.version.outputs.version }}-filters-${{ github.run_number }}-BUMP-VERSION-BEFORE-UPLOAD
+          name: clearweb-${{ steps.version.outputs.version }}-filters-${{ github.run_number }}-BUMP-VERSION-BEFORE-UPLOAD
           path: release/*.zip
       - name: Upload smoke output on failure
         if: failure()

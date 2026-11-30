@@ -1,5 +1,5 @@
 import { formatUpdatedAt } from '../logic';
-import { EXTENSION_NAME, SOURCE_URL } from '../../../shared/brand';
+import { EXTENSION_NAME, SOURCE_URL, TAGLINE } from '../../../shared/brand';
 
 interface Props {
   updatesAvailable: boolean;
@@ -13,6 +13,7 @@ export function About({ updatesAvailable, updatesEnabled, updatedAt }: Props) {
       <h2>About</h2>
       <div className="card prose">
         <p><strong>{EXTENSION_NAME}</strong> version {chrome.runtime.getManifest().version}</p>
+        <p className="toggle-desc">{TAGLINE}</p>
         {updatesAvailable ? (
           <p className="toggle-desc">
             {updatesEnabled ? `Rules ${formatUpdatedAt(updatedAt, Date.now()).toLowerCase()}` : 'Rule updates are off'}

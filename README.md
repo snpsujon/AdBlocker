@@ -1,6 +1,6 @@
-# AdBlocker
+# Clearweb
 
-A free, open-source ad blocker for Chrome (Manifest V3). *AdBlocker* is a working name.
+**See the web, not the ads.** A free, open-source ad blocker for Chrome (Manifest V3): every feature other blockers charge for, free.
 
 **Every feature other blockers lock behind "Premium" is free here.**
 
@@ -30,7 +30,7 @@ pnpm build     # builds dist/
 
 Then open `chrome://extensions`, enable Developer mode, choose "Load unpacked" and select `dist/`.
 
-`pnpm release` makes a production build and writes `release/adblocker-<version>.zip` for store upload (`pnpm package` alone refuses a development build). See [docs/release-checklist.md](docs/release-checklist.md).
+`pnpm release` makes a production build and writes `release/clearweb-<version>.zip` for store upload (`pnpm package` alone refuses a development build). See [docs/release-checklist.md](docs/release-checklist.md).
 
 ## Rule updates and hotfixes
 
@@ -52,4 +52,4 @@ GPL-3.0-only. See [LICENSE](LICENSE). This program comes with ABSOLUTELY NO WARR
 
 ## Credits
 
-Blocking is powered by [AdGuard](https://adguard.com)'s open-source engine (`@adguard/tswebextension`, GPL-3.0) and its filter lists, also GPL-3.0. AdBlocker is an independent project and is not affiliated with or endorsed by AdGuard.
+Blocking is powered by [AdGuard](https://adguard.com)'s open-source engine (`@adguard/tswebextension`, GPL-3.0) and its filter lists, also GPL-3.0. Clearweb is an independent project and is not affiliated with or endorsed by AdGuard.

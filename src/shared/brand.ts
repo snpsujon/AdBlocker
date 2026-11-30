@@ -1,4 +1,6 @@
-export const EXTENSION_NAME = 'AdBlocker';
+export const EXTENSION_NAME = 'Clearweb';
+
+export const TAGLINE = 'See the web, not the ads.';
 
 /** Project page for the About tab; link hidden when empty. */
 export const SOURCE_URL = 'https://github.com/snpsujon/AdBlocker';

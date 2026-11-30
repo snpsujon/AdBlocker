@@ -5,17 +5,17 @@
 1. Bump `version` in `package.json` (the manifest takes its version from it).
 2. `pnpm install --frozen-lockfile`
 3. `pnpm typecheck && pnpm test`
-4. `pnpm filters && pnpm release` (production build, then zip; fetches fresh filter lists; writes `release/adblocker-<version>.zip`)
+4. `pnpm filters && pnpm release` (production build, then zip; fetches fresh filter lists; writes `release/clearweb-<version>.zip`)
 5. `pnpm smoke` (Playwright Chromium end-to-end checks; output goes to the gitignored `smoke-output/`)
 6. Run the manual checks below in real Google Chrome, loading `dist/` unpacked in a clean profile.
-7. Upload `release/adblocker-<version>.zip` in the Chrome Web Store dashboard.
+7. Upload `release/clearweb-<version>.zip` in the Chrome Web Store dashboard.
 
 ## Weekly filter rebuild (`.github/workflows/rebuild-filters.yml`)
 
 Every Monday CI downloads fresh filter lists and runs typecheck, unit tests, `pnpm filters` (which
 fails if the default lists exceed Chrome's 300,000-rule static budget), `pnpm release` and
 `pnpm smoke`. The artifact is named
-`adblocker-<version>-filters-<run>-BUMP-VERSION-BEFORE-UPLOAD`: the zip inside still carries the
+`clearweb-<version>-filters-<run>-BUMP-VERSION-BEFORE-UPLOAD`: the zip inside still carries the
 version committed in `package.json`, and the Chrome Web Store rejects an upload whose version is not
 higher than the published one. To ship it:
 
@@ -83,7 +83,7 @@ Single-purpose statement: blocks ads, trackers, cookie banners and distractions 
 
 ## Store listing to-dos (owner)
 
-- [ ] Final extension name and icon (placeholder: `AdBlocker` and a shield icon). The name is one constant, `EXTENSION_NAME` in `src/shared/brand.ts`.
+- [x] Final extension name: **Clearweb**, tagline "See the web, not the ads." (`EXTENSION_NAME` / `TAGLINE` in `src/shared/brand.ts`). Icon: the vermilion struck-out-ad tile.
 - [ ] Screenshots (popup, settings, a before/after page).
 - [x] After creating the public GitHub repository, set `SOURCE_URL` in `src/shared/brand.ts` (done: `https://github.com/snpsujon/AdBlocker`).
 - [ ] Paste the privacy policy URL into the listing: `https://github.com/snpsujon/AdBlocker/blob/main/docs/privacy-policy.md` (the repo must be public).

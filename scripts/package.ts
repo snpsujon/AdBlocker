@@ -63,7 +63,7 @@ export function assertProductionBuild(buildInfo: string | undefined): void {
 async function main(): Promise<void> {
   assertProductionBuild(await readFile('build-cache/build-info.json', 'utf8').catch(() => undefined));
   const pkg = JSON.parse(await readFile('package.json', 'utf8')) as { version: string };
-  const outFile = path.join('release', `adblocker-${pkg.version}.zip`);
+  const outFile = path.join('release', `clearweb-${pkg.version}.zip`);
   await zipDist('dist', outFile);
   console.log(`Wrote ${outFile}`);
   const snapFile = path.join('release', `filters-snapshot-${pkg.version}.zip`);

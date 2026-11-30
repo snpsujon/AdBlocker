@@ -1,4 +1,4 @@
-import { EXTENSION_NAME } from '../src/shared/brand';
+import { EXTENSION_NAME, TAGLINE } from '../src/shared/brand';
 
 type WebAccessibleResource = chrome.runtime.ManifestV3['web_accessible_resources'] extends
   (infer T)[] | undefined ? T & { use_dynamic_url?: boolean } : never;
@@ -18,7 +18,7 @@ export function buildManifest(opts: { version: string; rulesetIds: number[] }): 
     manifest_version: 3,
     name: EXTENSION_NAME,
     version: opts.version,
-    description: 'Blocks ads, trackers, cookie banners and distractions. Free, open source, no data collected.',
+    description: `${TAGLINE} Blocks ads, trackers, cookie banners and distractions. Every feature free, no data collected.`,
     minimum_chrome_version: '121',
     icons,
     background: { service_worker: 'background.js' },

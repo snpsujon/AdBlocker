@@ -1,8 +1,8 @@
-# Privacy Policy: AdBlocker
+# Privacy Policy: Clearweb
 
 _Last updated: 2026-11-30 (rule updates added; feed host named)_
 
-**AdBlocker collects no personal data and no browsing data.**
+**Clearweb collects no personal data and no browsing data.**
 
 - There is no analytics, telemetry, crash reporting, account system or remote code. Filter lists are bundled inside the extension.
 - Every few hours, if "Download rule updates" is on (Settings, General; on by default), the extension downloads a public file of filter rules from `raw.githubusercontent.com` (GitHub). The request contains no information about you or the pages you visit; like any web request it reveals your IP address to GitHub, which hosts the file. The file contains only element-hiding and request-blocking rules, never code. Turn the setting off and the extension makes no network requests at all. Builds without a rules address never make this request.
@@ -27,7 +27,7 @@ _Last updated: 2026-11-30 (rule updates added; feed host named)_
 
 ## Open source
 
-AdBlocker is open source under GPL-3.0, so all of the above can be verified in the source code.
+Clearweb is open source under GPL-3.0, so all of the above can be verified in the source code.
 
 ## Contact
 
