@@ -80,13 +80,13 @@ test('updateSettings filters list-internal issues and sanitises bad types', asyn
 test('getStatus returns only user-visible issues', async () => {
   const deps = makeDeps({ getIssues: () => [{ kind: 'sessionRules', message: 'a' }, { kind: 'limit', message: 'b' }] });
   const res: any = await createRouter(deps as any)(app({ type: 'getStatus' }), {});
-  expect(res).toEqual({ issues: [{ kind: 'limit', message: 'b' }], updatesAvailable: false, rulesUpdatedAt: null });
+  expect(res).toEqual({ issues: [{ kind: 'limit', message: 'b' }], updatesAvailable: false, rulesUpdatedAt: null, syncError: null });
 });
 
 test('getStatus reports update availability and last update time from deps', async () => {
   const deps = makeDeps({ updatesAvailable: true, rulesUpdatedAt: vi.fn(async () => 1234) });
   const res: any = await createRouter(deps as any)(app({ type: 'getStatus' }), {});
-  expect(res).toEqual({ issues: [], updatesAvailable: true, rulesUpdatedAt: 1234 });
+  expect(res).toEqual({ issues: [], updatesAvailable: true, rulesUpdatedAt: 1234, syncError: null });
 });
 
 test('getPopupState on chrome:// url', async () => {
@@ -259,4 +259,34 @@ test('concurrent delta requests from popup and options never clobber each other'
   ]);
   expect(deps.current().allowlist).toEqual(['paused.com', 'added.com']);
   expect(deps.current().enabledFilterIds).toEqual([2, 18]);
+});
+
+describe('importSettings', () => {
+  const file = (settings: Record<string, unknown>) => JSON.stringify({ app: 'clearweb', schema: 1, settings });
+
+  test('applies the file\'s portable settings over the current ones and keeps device switches', async () => {
+    const deps = makeDeps({ loadSettings: vi.fn(async () => ({ ...DEFAULT_SETTINGS, protectionEnabled: false })) });
+    const router = createRouter(deps as any);
+    const res: any = await router(app({ type: 'importSettings', text: file({ theme: 'dark', allowlist: ['a.com'], protectionEnabled: true }) }), {});
+    expect(res.settings).toMatchObject({ theme: 'dark', allowlist: ['a.com'], protectionEnabled: false });
+    expect(deps.saveSettings).toHaveBeenCalledTimes(1);
+  });
+
+  test('a file whose custom rules fail the check changes nothing and returns ruleErrors', async () => {
+    const deps = makeDeps();
+    const router = createRouter(deps as any);
+    const res: any = await router(app({ type: 'importSettings', text: file({ theme: 'dark', customRules: 'x.com#%#alert(1)' }) }), {});
+    expect(res.ruleErrors).toHaveLength(1);
+    expect(deps.saveSettings).not.toHaveBeenCalled();
+  });
+
+  test('a file that is not a backup is refused with a readable error', async () => {
+    const router = createRouter(makeDeps() as any);
+    await expect(router(app({ type: 'importSettings', text: '{"hello":1}' }), {})).rejects.toThrow("isn't a Clearweb settings backup");
+  });
+});
+
+test('getStatus reports the last sync error', async () => {
+  const router = createRouter(makeDeps({ syncError: () => 'too big' }) as any);
+  expect(await router(app({ type: 'getStatus' }), {})).toMatchObject({ syncError: 'too big' });
 });

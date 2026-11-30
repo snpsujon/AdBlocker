@@ -36,6 +36,7 @@ export const TABS = [
   { id: 'distractions', label: 'Distractions' },
   { id: 'allowlist', label: 'Allowlist' },
   { id: 'rules', label: 'Custom rules' },
+  { id: 'backup', label: 'Backup & sync' },
   { id: 'about', label: 'About' },
 ] as const;
 export type TabId = (typeof TABS)[number]['id'];

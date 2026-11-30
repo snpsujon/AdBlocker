@@ -1,12 +1,13 @@
 # Privacy Policy: Clearweb
 
-_Last updated: 2026-11-30 (rule updates added; feed host named)_
+_Last updated: 2026-11-30 (settings sync and backup added)_
 
 **Clearweb collects no personal data and no browsing data.**
 
 - There is no analytics, telemetry, crash reporting, account system or remote code. Filter lists are bundled inside the extension.
 - Every few hours, if "Download rule updates" is on (Settings, General; on by default), the extension downloads a public file of filter rules from `raw.githubusercontent.com` (GitHub). The request contains no information about you or the pages you visit; like any web request it reveals your IP address to GitHub, which hosts the file. The file contains only element-hiding and request-blocking rules, never code. Turn the setting off and the extension makes no network requests at all. Builds without a rules address never make this request.
-- Everything you set (enabled filter lists, distraction toggles, allowlist, custom rules, theme, and the running count of blocked requests) is stored **only in browser-local extension storage** (`chrome.storage` and IndexedDB, which also holds the bundled filter data). It is never transmitted anywhere and never leaves your device.
+- Everything you set (enabled filter lists, distraction toggles, allowlist, custom rules, theme, and the running count of blocked requests) is stored **in browser-local extension storage** (`chrome.storage` and IndexedDB, which also holds the bundled filter data). It is never sent to us or anyone else.
+- **Sync (off by default).** If you turn on "Sync across your computers" (Settings, Backup & sync), your filter-list choices, allowlist, custom rules, per-site strength and display preferences are copied to Chrome's own sync storage, which Google keeps in your Chrome account so your other computers can read it. It goes nowhere else. Turn sync off to stop copying. **Export** saves the same settings to a file on your computer; nothing is uploaded.
 - Page content and the URLs of pages you visit are processed locally, in your browser, solely to decide what to block or hide. Nothing is recorded or sent.
 - The extension does not sell, share or transfer any data, because it never has any.
 

@@ -19,6 +19,8 @@ export interface StatusResponse {
   updatesAvailable: boolean;
   /** Time of the last successful feed fetch that left a feed in use, or null. */
   rulesUpdatedAt: number | null;
+  /** Why the last sync attempt failed, or null. */
+  syncError: string | null;
 }
 
 export interface UpdateResult {
@@ -34,7 +36,8 @@ export type AppRequest =
   | { ns: 'app'; type: 'getSettings' }
   | { ns: 'app'; type: 'updateSettings'; patch: Partial<Omit<Settings, 'version'>> }
   | { ns: 'app'; type: 'openPicker'; tabId: number }
-  | { ns: 'app'; type: 'getStatus' }; // -> StatusResponse
+  | { ns: 'app'; type: 'getStatus' } // -> StatusResponse
+  | { ns: 'app'; type: 'importSettings'; text: string }; // -> UpdateResult (ruleErrors when the file's rules don't parse)
 
 /** Router failures arrive as `{ error: string }`; this wrapper rethrows them as Errors. */
 export async function sendApp<T>(req: AppRequest): Promise<T> {

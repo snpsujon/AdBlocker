@@ -22,3 +22,21 @@ test('ruleUpdatesEnabled defaults to true, rejects wrong types, keeps false', ()
   expect(mergeSettings({ ruleUpdatesEnabled: 'no' }).ruleUpdatesEnabled).toBe(true);
   expect(mergeSettings({ ruleUpdatesEnabled: false }).ruleUpdatesEnabled).toBe(false);
 });
+test('syncEnabled defaults to false (opt-in), keeps true, rejects wrong types', () => {
+  expect(mergeSettings({}).syncEnabled).toBe(false);
+  expect(mergeSettings({ syncEnabled: true }).syncEnabled).toBe(true);
+  expect(mergeSettings({ syncEnabled: 'yes' }).syncEnabled).toBe(false);
+});
+test('cookieAutoReject defaults to true, keeps false', () => {
+  expect(mergeSettings({}).cookieAutoReject).toBe(true);
+  expect(mergeSettings({ cookieAutoReject: false }).cookieAutoReject).toBe(false);
+  expect(mergeSettings({ cookieAutoReject: 0 }).cookieAutoReject).toBe(true);
+});
+test('siteLevels keeps only relaxed/strict entries for plausible domains', () => {
+  const s = mergeSettings({
+    siteLevels: { 'a.com': 'relaxed', 'b.org': 'strict', 'c.net': 'standard', 'd.io': 'max', 'bad domain': 'strict', 'x^$all': 'relaxed', '': 'strict' },
+  });
+  expect(s.siteLevels).toEqual({ 'a.com': 'relaxed', 'b.org': 'strict' });
+  expect(mergeSettings({ siteLevels: ['a.com'] }).siteLevels).toEqual({});
+  expect(Object.getPrototypeOf(mergeSettings({}).siteLevels)).toBe(null);
+});

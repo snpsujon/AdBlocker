@@ -1,6 +1,7 @@
 import type { AppRequest, PopupState, StatusResponse, UpdateResult } from '../shared/messages';
 import { getRegistrableDomain } from '../shared/domain';
 import { validateCustomRules } from '../shared/rules';
+import { parseBackup } from '../shared/backup';
 import { FILTER_CATALOG } from '../shared/filters';
 import { mergeSettings, toggleFilterId, type Settings } from '../shared/settings';
 import { userVisibleIssues, type EngineIssue } from '../shared/types';
@@ -27,6 +28,8 @@ export interface RouterDeps {
   updatesAvailable?: boolean;
   /** Last successful feed update time, or null (default null). */
   rulesUpdatedAt?: () => Promise<number | null>;
+  /** Why the last settings sync failed, or null (default null). */
+  syncError?: () => string | null;
 }
 
 // getMatchedRules is rate-limited by Chrome; query a given tab at most once per window.
@@ -76,6 +79,7 @@ export function createRouter(
           issues: userVisibleIssues(deps.getIssues()),
           updatesAvailable: deps.updatesAvailable ?? false,
           rulesUpdatedAt: (await deps.rulesUpdatedAt?.()) ?? null,
+          syncError: deps.syncError?.() ?? null,
         };
         return status;
       }
@@ -111,6 +115,19 @@ export function createRouter(
           }
           return mergeSettings({ ...s, ...patch });
         });
+      case 'importSettings': {
+        if (typeof req.text !== 'string') throw new Error('importSettings needs the file text');
+        const parsed = parseBackup(req.text);
+        if (!parsed.ok) throw new Error(parsed.error);
+        const { patch } = parsed;
+        return mutate((s) => {
+          if (patch.customRules !== undefined) {
+            const ruleErrors = validateCustomRules(patch.customRules);
+            if (ruleErrors.length > 0) return { settings: s, issues: [], ruleErrors } satisfies UpdateResult;
+          }
+          return mergeSettings({ ...s, ...patch });
+        });
+      }
       case 'openPicker':
         await deps.startPicker?.(req.tabId);
         return { ok: true };

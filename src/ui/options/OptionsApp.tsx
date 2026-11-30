@@ -7,6 +7,7 @@ import { Mark } from '../Mark';
 import { applyTheme } from '../theme';
 import { TABS, tabFromHash, type TabId } from './logic';
 import { About } from './tabs/About';
+import { Backup } from './tabs/Backup';
 import { Allowlist } from './tabs/Allowlist';
 import { CustomRules } from './tabs/CustomRules';
 import { Distractions } from './tabs/Distractions';
@@ -157,6 +158,7 @@ export function OptionsApp() {
             <div role="tabpanel" id="panel-distractions" aria-labelledby="tab-distractions" hidden={tab !== 'distractions'}><Distractions {...props} /></div>
             <div role="tabpanel" id="panel-allowlist" aria-labelledby="tab-allowlist" hidden={tab !== 'allowlist'}><Allowlist {...props} /></div>
             <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden={tab !== 'rules'}><CustomRules {...props} /></div>
+            <div role="tabpanel" id="panel-backup" aria-labelledby="tab-backup" hidden={tab !== 'backup'}><Backup {...props} /></div>
             <div role="tabpanel" id="panel-about" aria-labelledby="tab-about" hidden={tab !== 'about'}><About updatesAvailable={updates.available} updatesEnabled={settings?.ruleUpdatesEnabled === true} updatedAt={updates.at} /></div>
           </>
         ) : error ? null : (

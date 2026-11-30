@@ -7,6 +7,7 @@ import { createRouter } from './router';
 import { createSettingsMutator, type SettingsMutator } from './mutator';
 import { createPicker } from './picker';
 import { isTrustedSender } from './trust';
+import { SettingsSync, SYNC_META_KEY } from './sync';
 import {
   RuleUpdater,
   UPDATES_ALARM,
@@ -202,15 +203,27 @@ const baseMutator = createSettingsMutator({
   apply: applyAndRefresh,
   afterApply: applyBadgeSetting,
 });
+// Settings sync (chrome.storage.sync, opt-in). Declared before the mutator wrapper, which pushes after saves.
+let settingsSync: SettingsSync | undefined;
+const runSync = (why: string, job: (sync: SettingsSync) => Promise<unknown>): void => {
+  if (!settingsSync) return;
+  job(settingsSync).catch((e: unknown) => console.error(`[sync] ${why} failed:`, e));
+};
+
 // Same queue and write path; it only observes the in-queue before/after ruleUpdatesEnabled so that
 // turning updates on with no stored feed fetches once (not on every later settings change).
 const mutator: SettingsMutator = {
   mutate: async (fn) => {
     let before: boolean | undefined;
+    let syncBefore = false;
     const res = await baseMutator.mutate((s) => {
       before = s.ruleUpdatesEnabled;
+      syncBefore = s.syncEnabled;
       return fn(s);
     });
+    // Not awaited: a pull runs inside the sync queue and saves through here; awaiting would deadlock.
+    if (res.settings.syncEnabled && !syncBefore) runSync('enable', (sync) => sync.onEnabled());
+    else if (res.settings.syncEnabled) runSync('push', (sync) => sync.push(res.settings));
     if (updater) {
       shouldFetchAfterSettingsChange(before, res.settings.ruleUpdatesEnabled, async () => (await updater.current()) !== null)
         .then((go) => {
@@ -221,6 +234,21 @@ const mutator: SettingsMutator = {
     return res;
   },
 };
+settingsSync = new SettingsSync({
+  area: {
+    get: (keys) => chrome.storage.sync.get(keys),
+    set: (items) => chrome.storage.sync.set(items),
+    remove: (keys) => chrome.storage.sync.remove(keys),
+  },
+  loadSettings,
+  mutate: mutator.mutate,
+});
+// Another device saved: pull once the engine is up. Registered at top level so the event can wake the worker.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync' && SYNC_META_KEY in changes) {
+    controller.ready.then(() => runSync('remote change', (sync) => sync.pull()), () => undefined);
+  }
+});
 const picker = createPicker({ mutate: mutator.mutate, openAssistant: (tabId) => engine.openAssistant(tabId) });
 
 engine.onAssistantCreateRule.subscribe((rule) => {
@@ -259,6 +287,7 @@ const router = createRouter({
   isTrustedSender: (sender) => isTrustedSender(sender, chrome.runtime.id, chrome.runtime.getURL('')),
   updatesAvailable: updater !== null,
   rulesUpdatedAt: async () => (updater ? updater.lastSuccess() : null),
+  syncError: () => settingsSync?.lastError ?? null,
 });
 
 // Registered synchronously at top level so messages that wake the worker are not lost.
@@ -289,6 +318,7 @@ else chrome.alarms.clear(UPDATES_ALARM).catch((e: unknown) => console.error('[up
 
 bootstrap({ controller: { apply: applyAndRefresh }, loadSettings })
   .catch((e: unknown) => console.error('[background] bootstrap failed:', e))
+  .then(() => runSync('boot', (sync) => sync.pull()))
   .then(async () => {
     if (updater && (await loadSettings()).ruleUpdatesEnabled && (await updater.shouldFetchOnBoot())) await fetchAndApply();
   })
