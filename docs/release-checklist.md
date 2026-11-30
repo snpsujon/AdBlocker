@@ -55,7 +55,7 @@ Before the first public release also run the smoke test (`pnpm smoke`), which ex
 | `declarativeNetRequest`, `declarativeNetRequestFeedback` | Block ad/tracker requests, and read matched rules to count blocks shown in the popup. |
 | `webRequest`, `webNavigation`, `tabs` | The blocking engine needs request and frame context; `tabs` provides the current page address for pause-on-site and the per-page counter. |
 | `storage`, `unlimitedStorage` | Store settings and the bundled filter data locally. |
-| `alarms` | Periodic roll-up of blocked-request statistics. |
+| `alarms` | Periodic roll-up of blocked-request statistics, and the 6-hourly check for rule updates. |
 | `contextMenus` | "Block this element" context-menu entry. |
 | `cookies` | Filter lists include `$cookie` rules that remove or shorten tracking cookies; the engine needs the cookies API to apply them. No cookie data leaves the browser. |
 
