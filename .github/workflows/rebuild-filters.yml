@@ -12,9 +12,9 @@ jobs:
   rebuild:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -34,13 +34,13 @@ jobs:
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       # The zip still carries the committed version: bump `version` in package.json and rebuild
       # before uploading to the store (see docs/release-checklist.md).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: adblocker-${{ steps.version.outputs.version }}-filters-${{ github.run_number }}-BUMP-VERSION-BEFORE-UPLOAD
           path: release/*.zip
       - name: Upload smoke output on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smoke-output
           path: smoke-output/
