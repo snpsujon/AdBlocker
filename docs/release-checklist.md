@@ -86,6 +86,6 @@ Single-purpose statement: blocks ads, trackers, cookie banners and distractions 
 
 - [ ] Final extension name and icon (placeholder: `AdBlocker` and a shield icon). The name is one constant, `EXTENSION_NAME` in `src/shared/brand.ts`.
 - [ ] Screenshots (popup, settings, a before/after page).
-- [ ] After creating the public GitHub repository, set `SOURCE_URL` in `src/shared/brand.ts`.
-- [ ] Host the privacy policy (e.g. GitHub Pages from `docs/privacy-policy.md`) and paste its URL into the listing.
+- [x] After creating the public GitHub repository, set `SOURCE_URL` in `src/shared/brand.ts` (done: `https://github.com/snpsujon/AdBlocker`).
+- [ ] Paste the privacy policy URL into the listing: `https://github.com/snpsujon/AdBlocker/blob/main/docs/privacy-policy.md` (the repo must be public). Pages serves only the rule feed, so don't host the policy there.
 - [ ] Write store description copy (do not use other blockers' names or logos).
