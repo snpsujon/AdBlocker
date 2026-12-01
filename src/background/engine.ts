@@ -102,6 +102,10 @@ const listAt = (obj: unknown, section: string, key: string): unknown[] => {
   return Array.isArray(v) ? v : [];
 };
 
+/** dnr-converter's per-rule conversion errors all carry the source `rule` (class names are minified away). */
+const isRuleSkip = (e: unknown): boolean =>
+  e instanceof Error && typeof (e as { rule?: unknown }).rule === 'object' && (e as { rule?: unknown }).rule !== null;
+
 /** Flattens a start/configure result into issues; every issue is also logged (cspRules at info level). */
 export function summarizeResult(r: unknown): EngineIssue[] {
   const sources: [string, string, EngineIssue['kind']][] = [
@@ -112,11 +116,14 @@ export function summarizeResult(r: unknown): EngineIssue[] {
     ['sessionRules', 'limitations', 'limit'],
   ];
   const issues: EngineIssue[] = [];
-  for (const [section, key, kind] of sources) {
+  for (const [section, key, sourceKind] of sources) {
     for (const e of listAt(r, section, key)) {
-      // cspRules errors are $csp exceptions in AdGuard's own lists that the engine skips by design:
-      // expected and not actionable, so they stay off chrome://extensions' Errors page.
-      const log = kind === 'cspRules' ? console.info : console.error;
+      // A dynamicRules error carrying the offending `rule` is a per-rule conversion skip (e.g. $popup or
+      // $stealth, which Chrome's DNR cannot express): only that rule is dropped, everything else applies.
+      const kind = sourceKind === 'dynamicRules' && isRuleSkip(e) ? 'skippedRule' : sourceKind;
+      // Per-rule skips and cspRules errors ($csp exceptions in AdGuard's own lists the engine skips by
+      // design) are expected and not actionable, so they stay off chrome://extensions' Errors page.
+      const log = kind === 'cspRules' || kind === 'skippedRule' ? console.info : console.error;
       log(`[engine] ${section}.${key}:`, e);
       issues.push({ kind, message: messageOf(e) });
     }

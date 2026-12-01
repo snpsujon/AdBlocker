@@ -36,6 +36,24 @@ test('summarizeResult reports errors and limitations, empty for a clean result',
   ]);
 });
 
+test('summarizeResult logs per-rule dynamic conversion skips below error level', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    const skip = Object.assign(new Error('Unsupported option "$stealth"'), { rule: { index: 3 } });
+    const other = new Error('dynamic apply failed');
+    expect(summarizeResult({ dynamicRules: { errors: [skip, other] } })).toEqual([
+      { kind: 'skippedRule', message: 'Unsupported option "$stealth"' },
+      { kind: 'dynamicRules', message: 'dynamic apply failed' },
+    ]);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+  } finally {
+    error.mockRestore();
+    info.mockRestore();
+  }
+});
+
 test('summarizeResult tolerates missing sections', () => {
   expect(summarizeResult({})).toEqual([]);
   expect(summarizeResult(undefined)).toEqual([]);
