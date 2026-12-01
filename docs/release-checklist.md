@@ -84,7 +84,7 @@ Single-purpose statement: blocks ads, trackers, cookie banners and distractions 
 ## Store listing to-dos (owner)
 
 - [x] Final extension name: **Clearweb**, tagline "See the web, not the ads." (`EXTENSION_NAME` / `TAGLINE` in `src/shared/brand.ts`). Icon: the vermilion struck-out-ad tile.
-- [ ] Screenshots (popup, settings, a before/after page).
+- [x] Screenshots, small promo tile and store icon: `pnpm build && pnpm store` writes them to `store/` (1280x800, 440x280, 128x128).
 - [x] After creating the public GitHub repository, set `SOURCE_URL` in `src/shared/brand.ts` (done: `https://github.com/snpsujon/AdBlocker`).
 - [ ] Paste the privacy policy URL into the listing: `https://github.com/snpsujon/AdBlocker/blob/main/docs/privacy-policy.md` (the repo must be public).
 - [ ] Write store description copy (do not use other blockers' names or logos).

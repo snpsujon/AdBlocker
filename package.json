@@ -1,6 +1,6 @@
 {
   "name": "clearweb",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
@@ -17,7 +17,8 @@
     "release": "tsx scripts/build.ts --production && tsx scripts/package.ts",
     "feed": "tsx scripts/build-feed.ts",
     "smoke": "tsx scripts/smoke.ts",
-    "icons": "tsx scripts/render-icons.ts"
+    "icons": "tsx scripts/render-icons.ts",
+    "store": "tsx scripts/store-assets.ts"
   },
   "dependencies": {
     "@adguard/agtree": "4.4.0",
